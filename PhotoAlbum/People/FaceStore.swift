@@ -66,6 +66,18 @@ final class Person {
     }
 }
 
+/// iCloud에만 있어 불러오지 못한 사진. iCloud 사진을 받지 않는 동안에는 다시 시도하지 않는다.
+@Model
+final class CloudOnlyAsset {
+    @Attribute(.unique) var assetLocalIdentifier: String
+    var checkedAt: Date
+
+    init(assetLocalIdentifier: String) {
+        self.assetLocalIdentifier = assetLocalIdentifier
+        checkedAt = .now
+    }
+}
+
 /// 얼굴을 찾아 본 사진. 중단된 뒤 다시 시작할 때 이미 본 사진을 건너뛴다.
 @Model
 final class IndexedAsset {
@@ -82,7 +94,7 @@ final class IndexedAsset {
 
 /// 얼굴 데이터 저장소. 앨범 저장소와 다른 파일이라 기능을 끄면 파일째 지운다.
 enum FaceStoreContainer {
-    static let models: [any PersistentModel.Type] = [Face.self, Person.self, IndexedAsset.self]
+    static let models: [any PersistentModel.Type] = [Face.self, Person.self, IndexedAsset.self, CloudOnlyAsset.self]
 
     static var url: URL {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -116,6 +128,18 @@ actor FaceStore {
         return Set(((try? modelContext.fetch(descriptor)) ?? []).map(\.assetLocalIdentifier))
     }
 
+    func cloudOnlyAssetIDs() -> Set<String> {
+        var descriptor = FetchDescriptor<CloudOnlyAsset>()
+        descriptor.propertiesToFetch = [\.assetLocalIdentifier]
+        return Set(((try? modelContext.fetch(descriptor)) ?? []).map(\.assetLocalIdentifier))
+    }
+
+    /// iCloud에만 있어 못 본 사진으로 남긴다. 이미 남겼으면 그대로 둔다.
+    func markCloudOnly(_ assetID: String) {
+        let found = try? modelContext.fetch(FetchDescriptor<CloudOnlyAsset>(predicate: #Predicate { $0.assetLocalIdentifier == assetID })).first
+        if found == nil { modelContext.insert(CloudOnlyAsset(assetLocalIdentifier: assetID)) }
+    }
+
     /// 사진 한 장에서 찾은 얼굴을 넣는다. 얼굴이 없어도 "본 사진"으로 기록한다.
     /// 넣은 얼굴은 바로 가장 가까운 사람에게 붙인다(증분). 붙일 사람이 없으면 다음 재묶음까지 기다린다.
     @discardableResult
@@ -131,6 +155,10 @@ actor FaceStore {
             }
         }
         modelContext.insert(IndexedAsset(assetLocalIdentifier: assetID, faceCount: faces.count))
+        // iCloud에서 받아 와 이제 봤으면 건너뛴 기록을 지운다.
+        if let skipped = try? modelContext.fetch(FetchDescriptor<CloudOnlyAsset>(predicate: #Predicate { $0.assetLocalIdentifier == assetID })) {
+            skipped.forEach(modelContext.delete)
+        }
         return assigned
     }
 
@@ -145,6 +173,8 @@ actor FaceStore {
         for face in faces where assetIDs.contains(face.assetLocalIdentifier) { modelContext.delete(face) }
         let records = (try? modelContext.fetch(FetchDescriptor<IndexedAsset>())) ?? []
         for record in records where assetIDs.contains(record.assetLocalIdentifier) { modelContext.delete(record) }
+        let skipped = (try? modelContext.fetch(FetchDescriptor<CloudOnlyAsset>())) ?? []
+        for record in skipped where assetIDs.contains(record.assetLocalIdentifier) { modelContext.delete(record) }
         // 지운 얼굴이 사람의 faces에서 빠지는 것은 저장할 때라 먼저 저장한다.
         save()
         dropEmptyPeople()

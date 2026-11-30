@@ -16,6 +16,20 @@ struct PersonSummary: Identifiable, Hashable, Sendable {
 
     var displayName: String { name ?? "이름 없음" }
     var photoCount: Int { assetIDs.count }
+
+    /// 목록 위에 바로 보여 줄 사람의 최소 사진 수. 더 적으면 "그 밖의 사람"으로 접는다.
+    static let frequentMinimum = 5
+
+    /// 자주 나오는 사람. 이름을 붙였거나 확인한 사람은 사진이 적어도 넣는다.
+    var isFrequent: Bool { photoCount >= Self.frequentMinimum || name != nil || isConfirmed }
+}
+
+extension Array where Element == PersonSummary {
+    /// 자주 나오는 사람과 그 밖의 사람. 자주 나오는 사람이 없으면 모두를 앞에 둔다.
+    var splitByFrequency: (main: [PersonSummary], others: [PersonSummary]) {
+        let main = filter(\.isFrequent)
+        return main.isEmpty ? (self, []) : (main, filter { !$0.isFrequent })
+    }
 }
 
 /// 사람 한 명의 얼굴 하나(사진과 상자).

@@ -5,12 +5,29 @@ import SwiftData
 import SwiftUI
 import UIKit
 
+/// 사진 한 장을 불러온 결과.
+enum FaceImageLoad {
+    case image(CGImage)
+    /// iCloud에만 있고, 이번에는 내려받지 않았다.
+    case inCloud
+    /// 그 밖의 이유로 못 불러왔다. 다음에 다시 시도한다.
+    case failed
+}
+
 /// 얼굴을 찾을 사진을 내주는 곳. 테스트에서는 가짜로 바꾼다.
 protocol FacePhotoSource: Sendable {
-    /// 보관함의 사진 ID(최근 사진부터).
+    /// 보관함의 사진 ID(최근 사진부터). 여기 없는 사진의 얼굴은 지운다.
     func assetIDs() -> [String]
     /// 얼굴을 찾을 이미지(긴 변 약 1024px, 바로 선 방향). iCloud에만 있는 사진은 `allowNetwork`일 때만 받는다.
     func image(for assetID: String, allowNetwork: Bool) -> CGImage?
+    /// `image(for:allowNetwork:)`와 같되, 못 불러온 까닭(iCloud에만 있음)을 알려 준다.
+    func load(_ assetID: String, allowNetwork: Bool) -> FaceImageLoad
+}
+
+extension FacePhotoSource {
+    func load(_ assetID: String, allowNetwork: Bool) -> FaceImageLoad {
+        image(for: assetID, allowNetwork: allowNetwork).map(FaceImageLoad.image) ?? .failed
+    }
 }
 
 /// 사진 보관함에서 사진을 읽는다.
@@ -20,27 +37,38 @@ struct PhotoKitFaceSource: FacePhotoSource {
     func assetIDs() -> [String] {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        // 스크린샷은 보지 않는다. 분석할 사진이 줄고, 영상 통화·SNS 캡처에서 엉뚱한 사람이 생기지 않는다.
+        options.predicate = NSPredicate(format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoScreenshot.rawValue)
         var ids: [String] = []
         PHAsset.fetchAssets(with: .image, options: options).enumerateObjects { asset, _, _ in ids.append(asset.localIdentifier) }
         return ids
     }
 
     func image(for assetID: String, allowNetwork: Bool) -> CGImage? {
-        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return nil }
+        if case .image(let image) = load(assetID, allowNetwork: allowNetwork) { return image }
+        return nil
+    }
+
+    func load(_ assetID: String, allowNetwork: Bool) -> FaceImageLoad {
+        guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return .failed }
         let options = PHImageRequestOptions()
         options.isSynchronous = true
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = allowNetwork
         var result: UIImage?
+        var inCloud = false
         PHImageManager.default().requestImage(
             for: asset,
             targetSize: CGSize(width: Self.targetPixels, height: Self.targetPixels),
             contentMode: .aspectFit,
             options: options
-        ) { image, _ in result = image }
-        guard let result else { return nil }
-        return Self.upright(result)
+        ) { image, info in
+            result = image
+            inCloud = (info?[PHImageResultIsInCloudKey] as? Bool) ?? false
+        }
+        guard let result else { return inCloud && !allowNetwork ? .inCloud : .failed }
+        return Self.upright(result).map(FaceImageLoad.image) ?? .failed
     }
 
     /// 사진의 방향 정보를 반영해 바로 선 이미지로 그린다. 얼굴 찾기와 정렬이 같은 픽셀을 보게 한다.
@@ -107,6 +135,8 @@ final class PeopleIndexer: NSObject, ObservableObject {
     /// 사람 목록이 바뀔 때마다 올라간다. 화면이 다시 읽는 신호.
     @Published private(set) var revision = 0
     @Published private(set) var lastError: String?
+    /// iCloud에만 있어 건너뛴 사진 수. iCloud 사진을 받도록 켜면 다시 본다.
+    @Published private(set) var cloudOnlyCount = 0
 
     private(set) var container: ModelContainer?
     private var store: FaceStore?
@@ -187,8 +217,10 @@ final class PeopleIndexer: NSObject, ObservableObject {
                     self?.revision += 1
                 }
             }
+            let cloudOnly = await store.cloudOnlyAssetIDs().count
             await MainActor.run {
                 guard let self else { return }
+                self.cloudOnlyCount = cloudOnly
                 self.progress = nil
                 self.task = nil
                 self.revision += 1
@@ -204,6 +236,12 @@ final class PeopleIndexer: NSObject, ObservableObject {
         task?.cancel()
         task = nil
         progress = nil
+    }
+
+    /// 지금 설정(iCloud 사진 받기)으로 처음부터 다시 돈다. 이미 본 사진은 건너뛴다.
+    func restart() {
+        stop()
+        if canRun { start() }
     }
 
     /// 다 끝날 때까지 기다린다(테스트·백그라운드 작업용).
@@ -272,6 +310,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
     // MARK: 분석
 
     /// 아직 안 본 사진을 차례로 본다. 보관함에서 사라진 사진의 얼굴은 지운다.
+    /// iCloud에만 있는 사진은 `allowNetwork`가 아니면 한 번 확인한 뒤로는 건너뛴다.
     nonisolated static func run(
         store: FaceStore,
         source: any FacePhotoSource,
@@ -284,9 +323,11 @@ final class PeopleIndexer: NSObject, ObservableObject {
     ) async {
         let library = source.assetIDs()
         let indexed = await store.indexedAssetIDs()
+        let cloudOnly = await store.cloudOnlyAssetIDs()
         let current = Set(library)
-        await store.remove(assetIDs: indexed.subtracting(current))
-        let pending = library.filter { !indexed.contains($0) }
+        await store.remove(assetIDs: indexed.union(cloudOnly).subtracting(current))
+        let skip = allowNetwork ? indexed : indexed.union(cloudOnly)
+        let pending = library.filter { !skip.contains($0) }
         guard !pending.isEmpty else {
             await progress(0, 0)
             return
@@ -301,10 +342,14 @@ final class PeopleIndexer: NSObject, ObservableObject {
                 done += 1
                 // 사진 한 장의 임시 메모리(1024px 이미지, 칩)를 바로 돌려준다.
                 // 사진을 못 불러왔거나(iCloud에만 있음) 분석이 실패하면 "본 사진"으로 남기지 않아 다음에 다시 본다.
-                let faces: [(box: CGRect, embedding: [Float], quality: Float)]? = autoreleasepool {
-                    guard let image = source.image(for: id, allowNetwork: allowNetwork) else { return nil }
-                    return try? pipeline.faces(in: image)
+                let (faces, inCloud): ([(box: CGRect, embedding: [Float], quality: Float)]?, Bool) = autoreleasepool {
+                    switch source.load(id, allowNetwork: allowNetwork) {
+                    case .image(let image): (try? pipeline.faces(in: image), false)
+                    case .inCloud: (nil, true)
+                    case .failed: (nil, false)
+                    }
                 }
+                if inCloud { await store.markCloudOnly(id) }
                 guard let faces else { continue }
                 let assigned = await store.add(assetID: id, faces: faces, clusterer: clusterer)
                 sinceRecluster += faces.count - assigned

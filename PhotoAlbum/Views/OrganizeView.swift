@@ -411,12 +411,15 @@ struct AddToAlbumsSheet: View {
     @Environment(\.dismiss) private var dismiss
     let assetIDs: [String]
     var preselected: Set<UUID> = []
+    /// 얼굴로 찾은 사람의 사진을 넣을 때, 그 사람을 고른 인물 앨범과 잇는다.
+    var linkPerson: UUID?
     /// 넣은 앨범 수(건너뛰면 0).
     var onDone: (Int) -> Void = { _ in }
 
-    init(assetIDs: [String], preselected: Set<UUID> = [], onDone: @escaping (Int) -> Void) {
+    init(assetIDs: [String], preselected: Set<UUID> = [], linkPerson: UUID? = nil, onDone: @escaping (Int) -> Void) {
         self.assetIDs = assetIDs
         self.preselected = preselected
+        self.linkPerson = linkPerson
         self.onDone = onDone
     }
 
@@ -426,7 +429,7 @@ struct AddToAlbumsSheet: View {
 
     var body: some View {
         NavigationStack {
-            AddToAlbumsForm(assetIDs: assetIDs, preselected: preselected) { count in
+            AddToAlbumsForm(assetIDs: assetIDs, preselected: preselected, linkPerson: linkPerson) { count in
                 dismiss()
                 onDone(count)
             }
@@ -445,15 +448,18 @@ struct AddToAlbumsForm: View {
     var preselected: Set<UUID> = []
     var title = "앨범에 넣기"
     var cancelTitle = "취소"
+    /// 얼굴로 찾은 사람의 사진이면 그 사람. 고른 인물 앨범과 잇는다.
+    var linkPerson: UUID?
     /// 넣었으면 몇 개 앨범에 넣었는지, 건너뛰었으면 0.
     let onDone: (Int) -> Void
 
     @State private var selected: Set<UUID> = []
     @State private var signatures: [PhotoSignature] = []
 
-    init(assetIDs: [String], preselected: Set<UUID> = [], title: String = "앨범에 넣기", cancelTitle: String = "취소", onDone: @escaping (Int) -> Void) {
+    init(assetIDs: [String], preselected: Set<UUID> = [], linkPerson: UUID? = nil, title: String = "앨범에 넣기", cancelTitle: String = "취소", onDone: @escaping (Int) -> Void) {
         self.assetIDs = assetIDs
         self.preselected = preselected
+        self.linkPerson = linkPerson
         self.title = title
         self.cancelTitle = cancelTitle
         self.onDone = onDone
@@ -490,9 +496,18 @@ struct AddToAlbumsForm: View {
         for album in targets {
             store.add(assets, to: album)
         }
+        if let person = linkPerson, let album = Self.linkTarget(targets) {
+            let albumID = album.id
+            Task { await PeopleIndexer.shared.link(person, toAlbum: albumID) }
+        }
         let context = context
         Task { await PhotoMetadata.refresh(context: context) }
         onDone(targets.count)
+    }
+
+    /// 사람과 이을 앨범: 고른 인물 앨범 가운데 첫째, 인물 앨범이 없으면 하나만 골랐을 때 그 앨범.
+    static func linkTarget(_ targets: [Album]) -> Album? {
+        targets.first { $0.kind == .person } ?? (targets.count == 1 ? targets.first : nil)
     }
 }
 

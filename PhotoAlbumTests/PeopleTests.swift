@@ -94,6 +94,47 @@ final class PeopleTests: XCTestCase {
         return ((try? context.fetch(FetchDescriptor<Person>())) ?? []).sorted { $0.faces.count > $1.faces.count }
     }
 
+    // MARK: 인물 앨범 연결
+
+    @MainActor
+    func testLinkKeepsOneAlbumPerPersonAndSurvivesReclusterAndMerge() async throws {
+        let (store, container) = try makeStore()
+        await add(store, person: 0, count: 5, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        let found = people(container)
+        let (a, b) = (found[0].id, found[1].id)
+        let album = UUID()
+
+        await store.link(a, toAlbum: album)
+        await store.link(b, toAlbum: album)
+        var byID = Dictionary(uniqueKeysWithValues: people(container).map { ($0.id, $0) })
+        XCTAssertNil(byID[a]?.albumID, "한 앨범에는 한 사람만 잇는다")
+        XCTAssertEqual(byID[b]?.albumID, album)
+        XCTAssertTrue(byID[b]?.isConfirmed ?? false, "앨범과 이은 사람은 고정한다")
+
+        await store.recluster(using: AverageLinkageClusterer())
+        byID = Dictionary(uniqueKeysWithValues: people(container).map { ($0.id, $0) })
+        XCTAssertEqual(byID[b]?.albumID, album, "다시 묶어도 연결이 남는다")
+
+        // 이어진 사람을 합치면 남는 사람이 연결을 이어받는다.
+        await store.merge(b, into: a)
+        XCTAssertEqual(people(container).first { $0.id == a }?.albumID, album)
+    }
+
+    @MainActor
+    func testRejectMarksFacesSoTheyNeverJoinThatPerson() async throws {
+        let (store, container) = try makeStore()
+        await add(store, person: 0, count: 5, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        let found = people(container)
+        await store.reject(found[1].id, notSameAs: found[0].id)
+        let faces = people(container).first { $0.id == found[1].id }?.faces ?? []
+        XCTAssertFalse(faces.isEmpty)
+        XCTAssertTrue(faces.allSatisfy { $0.excludedPersonIDs.contains(found[0].id) })
+    }
+
     @MainActor
     func testReclusterMakesPeopleAndNewFacesJoinIncrementally() async throws {
         let (store, container) = try makeStore()
@@ -384,6 +425,68 @@ final class PersonSuggestionTests: XCTestCase {
         XCTAssertEqual(Set(fill.first?.assetIDs ?? []), ["p1", "p2"])
         let full = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0", "p1", "p2"])
         XCTAssertTrue(AutoClassifier.people([named], photos: photos(3), albums: [full], thresholds: .init()).isEmpty)
+    }
+
+    // MARK: 이어진 인물 앨범 채우기
+
+    func testLinkedAlbumIsFilledEvenAfterItIsRenamed() {
+        let album = AlbumSnapshot(id: UUID(), title: "우리 딸 성장 앨범", kind: .custom, assetIDs: ["p0"])
+        let person = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2"], albumID: album.id)
+        let fill = AutoClassifier.people([person], photos: photos(3), albums: [album], thresholds: .init())
+        XCTAssertEqual(fill.first?.targetAlbumID, album.id)
+        XCTAssertEqual(fill.first?.id, "person-fill-\(person.id.uuidString)")
+        XCTAssertEqual(Set(fill.first?.assetIDs ?? []), ["p1", "p2"])
+    }
+
+    func testSkippedPhotosStayHiddenButNewPhotosAreSuggestedAgain() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        var person = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2"], albumID: album.id)
+        let skipped: [UUID: Set<String>] = [person.id: ["p1", "p2"]]
+        XCTAssertTrue(AutoClassifier.people([person], photos: photos(4), albums: [album], dismissedPhotos: skipped, thresholds: .init()).isEmpty)
+
+        person = PersonSnapshot(id: person.id, name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2", "p3"], albumID: album.id)
+        let fill = AutoClassifier.people([person], photos: photos(4), albums: [album], dismissedPhotos: skipped, thresholds: .init())
+        XCTAssertEqual(fill.first?.assetIDs, ["p3"], "넘긴 뒤 새로 찾은 사진만 묻는다")
+    }
+
+    // MARK: 같은 사람인가요?
+
+    private func samples(_ person: Int, count: Int = 4) -> [[Float]] {
+        (0..<count).map { PeopleTests.embedding(person: person, jitter: $0) }
+    }
+
+    func testSamePersonIsAskedOnlyForCloseUnlinkedPeople() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))
+        let twin = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p5", "p6"], samples: samples(0, count: 2))
+        let stranger = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p7", "p8"], samples: samples(1))
+        let found = AutoClassifier.samePerson([linked, twin, stranger], albums: [album], thresholds: .init())
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.source, .samePerson(source: twin.id, target: linked.id))
+        XCTAssertEqual(found.first?.targetAlbumID, album.id)
+        XCTAssertEqual(found.first?.assetIDs, ["p5", "p6"])
+    }
+
+    func testSamePersonSkipsRejectedHiddenAndPeopleWithoutAlbums() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))
+        let rejected = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p5"], samples: samples(0), excluded: [linked.id])
+        let hidden = PersonSnapshot(id: UUID(), name: nil, isHidden: true, assetIDs: ["p6"], samples: samples(0))
+        XCTAssertTrue(AutoClassifier.samePerson([linked, rejected, hidden], albums: [album], thresholds: .init()).isEmpty)
+
+        // 앨범이 지워졌으면(이름도 다르면) 견줄 사람이 없다.
+        let orphan = PersonSnapshot(id: UUID(), name: "민준", isHidden: false, assetIDs: ["p0"], albumID: UUID(), samples: samples(0))
+        let other = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p5"], samples: samples(0))
+        XCTAssertTrue(AutoClassifier.samePerson([orphan, other], albums: [album], thresholds: .init()).isEmpty)
+    }
+
+    func testSamePersonAsksAtMostTheLimit() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))
+        let others = (0..<8).map { _ in PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p1"], samples: samples(0)) }
+        var thresholds = AutoClassifier.Thresholds()
+        thresholds.samePersonLimit = 3
+        XCTAssertEqual(AutoClassifier.samePerson([linked] + others, albums: [album], thresholds: thresholds).count, 3)
     }
 
     // MARK: 목록 나누기

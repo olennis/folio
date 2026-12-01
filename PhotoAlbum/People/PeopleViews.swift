@@ -356,7 +356,7 @@ struct PersonDetailView: View {
         }
         .sheet(item: $merging, onDismiss: reload) { MergePeopleSheet(source: $0) }
         .sheet(isPresented: $addingToAlbums) {
-            AddToAlbumsSheet(assetIDs: person?.assetIDs ?? []) { count in
+            AddToAlbumsSheet(assetIDs: person?.assetIDs ?? [], linkPerson: personID) { count in
                 if count > 0 { notice = "사진 \(person?.photoCount ?? 0)장을 앨범 \(count)개에 넣었어요" }
             }
         }
@@ -466,6 +466,8 @@ struct PersonDetailView: View {
         let album = existing ?? store.createAlbum(title: name, kind: .person)
         let dates = PhotoLibrary.creationDates(for: person.assetIDs)
         let added = store.add(person.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album)
+        let albumID = album.id, personID = person.id
+        Task { await indexer.link(personID, toAlbum: albumID) }
         Task { await PhotoMetadata.refresh(context: albums) }
         notice = existing == nil ? "‘\(name)’ 앨범을 만들었어요" : "‘\(name)’ 앨범에 사진 \(added.count)장을 채웠어요"
     }
@@ -517,6 +519,8 @@ struct MergePeopleSheet: View {
         let assetIDs: [String]
         /// 합친 사람들 이름과 같은 인물 앨범(미리 골라 둔다).
         let albums: Set<UUID>
+        /// 합쳐서 남은 사람. 고른 인물 앨범과 잇는다.
+        let person: UUID
     }
 
     init(source: PersonSummary) {
@@ -577,7 +581,7 @@ struct MergePeopleSheet: View {
                 Text("사진이 한 사람으로 모여요. 이 사람은 확인한 사람으로 고정돼요.")
             }
             .navigationDestination(item: $merged) { photos in
-                AddToAlbumsForm(assetIDs: photos.assetIDs, preselected: photos.albums,
+                AddToAlbumsForm(assetIDs: photos.assetIDs, preselected: photos.albums, linkPerson: photos.person,
                                 title: "앨범에도 넣을까요?", cancelTitle: "건너뛰기") { _ in dismiss() }
             }
         }
@@ -603,7 +607,7 @@ struct MergePeopleSheet: View {
         else { dismiss(); return }
         let names = Set((sources + [target]).compactMap(\.name))
         let matching = ((try? albums.fetch(FetchDescriptor<Album>())) ?? []).filter { $0.kind == .person && names.contains($0.title) }
-        merged = MergedPhotos(assetIDs: person.assetIDs, albums: Set(matching.map(\.id)))
+        merged = MergedPhotos(assetIDs: person.assetIDs, albums: Set(matching.map(\.id)), person: person.id)
     }
 
     private var question: String {

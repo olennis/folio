@@ -47,6 +47,8 @@ final class Person {
     var isHidden: Bool = false
     /// 사용자가 이름을 붙이거나 합쳐서 확정한 사람. 다시 묶을 때 이 사람의 얼굴은 고정점이 된다.
     var isConfirmed: Bool = false
+    /// 이 사람의 인물 앨범(앨범 저장소의 `Album.id`). 앨범 이름이 바뀌어도 이어진다. 앨범이 지워졌으면 무시한다.
+    var albumID: UUID?
     var createdAt: Date
 
     init(name: String? = nil) {
@@ -289,6 +291,27 @@ actor FaceStore {
         save()
     }
 
+    /// 사람을 인물 앨범과 잇는다. 한 앨범에는 한 사람만 이어지므로 다른 사람의 같은 연결은 끊는다.
+    /// 앨범과 이은 사람은 확인한 사람으로 고정해, 다시 묶어도 사라지거나 바뀌지 않게 한다.
+    func link(_ personID: UUID, toAlbum albumID: UUID) {
+        guard let person = person(personID) else { return }
+        for other in (try? modelContext.fetch(FetchDescriptor<Person>())) ?? [] where other.albumID == albumID && other.id != personID {
+            other.albumID = nil
+        }
+        person.albumID = albumID
+        person.isConfirmed = true
+        save()
+    }
+
+    /// "같은 사람 아님": `source`의 얼굴이 다시는 `target`에 붙지 않게 하고, 같은 사람인지 다시 묻지 않는다.
+    func reject(_ sourceID: UUID, notSameAs targetID: UUID) {
+        guard sourceID != targetID, let source = person(sourceID) else { return }
+        for face in source.faces where !face.excludedPersonIDs.contains(targetID) {
+            face.excludedPersonIDs.append(targetID)
+        }
+        save()
+    }
+
     /// `source`의 얼굴을 모두 `target`으로 옮기고 `source`를 지운다.
     func merge(_ sourceID: UUID, into targetID: UUID) {
         guard sourceID != targetID, let source = person(sourceID), let target = person(targetID) else { return }
@@ -297,6 +320,7 @@ actor FaceStore {
             face.excludedPersonIDs.removeAll { $0 == targetID }
         }
         if target.name == nil { target.name = source.name }
+        if target.albumID == nil { target.albumID = source.albumID }
         target.isHidden = target.isHidden && source.isHidden
         target.isConfirmed = true
         modelContext.delete(source)

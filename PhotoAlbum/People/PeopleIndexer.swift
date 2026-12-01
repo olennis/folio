@@ -306,6 +306,8 @@ final class PeopleIndexer: NSObject, ObservableObject {
     }
     func exclude(faces: Set<UUID>, from person: UUID) async { await store?.exclude(faceIDs: faces, from: person); revision += 1 }
     func setHidden(_ id: UUID, _ hidden: Bool) async { await store?.setHidden(id, hidden); revision += 1 }
+    func link(_ id: UUID, toAlbum albumID: UUID) async { await store?.link(id, toAlbum: albumID); revision += 1 }
+    func reject(_ source: UUID, notSameAs target: UUID) async { await store?.reject(source, notSameAs: target); revision += 1 }
 
     // MARK: 분석
 

@@ -44,7 +44,13 @@ struct AutoClassifySection: View {
                 .padding(.bottom, 16)
             }
         }
-        .sheet(item: $reviewing) { AutoSuggestionSheet(suggestion: $0) }
+        .sheet(item: $reviewing) { item in
+            if case .samePerson = item.source {
+                SamePersonSheet(suggestion: item)
+            } else {
+                AutoSuggestionSheet(suggestion: item)
+            }
+        }
         .sheet(item: $paywall) { ProPaywall(reason: $0) }
     }
 
@@ -213,5 +219,104 @@ struct AutoSuggestionSheet: View {
         model.apply(suggestion, title: title, assetIDs: ids, context: context)
         applied += 1
         dismiss()
+    }
+}
+
+/// "같은 사람인가요?": 앨범과 이어지지 않은 사람의 사진을 보여 주고, 인물 앨범의 사람과 같은지 묻는다.
+/// 같으면 합치고 사진을 앨범에 넣는다. 아니면 다시 묻지 않는다.
+struct SamePersonSheet: View {
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var model = AutoClassifyModel.shared
+    let suggestion: AutoSuggestion
+
+    @State private var target: PersonSummary?
+    @State private var source: PersonSummary?
+    @State private var answered = 0
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 12) {
+                    HStack(spacing: 16) {
+                        face(source, label: "이 사람")
+                        Image(systemName: "equal.circle")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        face(target, label: suggestion.title)
+                    }
+                    Text("‘\(suggestion.title)’ 앨범의 사람과 같은 사람인가요?")
+                        .font(.title3.bold())
+                        .multilineTextAlignment(.center)
+                    Text("같은 사람이면 한 사람으로 합치고, 사진 \(suggestion.assetIDs.count.formatted())장을 ‘\(suggestion.title)’에 넣어요.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+
+                LazyVGrid(columns: columns, spacing: 2) {
+                    ForEach(suggestion.assetIDs, id: \.self) { id in
+                        AssetImage(id: id, pixels: 320)
+                            .aspectRatio(1, contentMode: .fit)
+                            .accessibilityLabel(Text("이 사람의 사진"))
+                    }
+                }
+            }
+            .navigationTitle("같은 사람인가요?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("나중에") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button {
+                        Task { await model.rejectSamePerson(suggestion) }
+                        answered += 1
+                        dismiss()
+                    } label: {
+                        Text("다른 사람이에요").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("same-person-no")
+                    Button {
+                        let context = context
+                        Task { await model.acceptSamePerson(suggestion, context: context) }
+                        answered += 1
+                        dismiss()
+                    } label: {
+                        Text("같은 사람이에요").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("same-person-yes")
+                }
+                .buttonBorderShape(.capsule)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(Color(.systemBackground))
+            }
+        }
+        .sensoryFeedback(.success, trigger: answered)
+        .task { load() }
+    }
+
+    private func face(_ person: PersonSummary?, label: String) -> some View {
+        VStack(spacing: 6) {
+            FaceThumbnail(assetID: person?.faceAssetID, box: person?.faceBox, size: 84)
+            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .frame(width: 110)
+    }
+
+    private func load() {
+        guard case .samePerson(let sourceID, let targetID) = suggestion.source,
+              let container = PeopleIndexer.shared.container else { return }
+        let people = PeopleQuery.people(in: container, includeHidden: true, minimumPhotos: 0)
+        source = people.first { $0.id == sourceID }
+        target = people.first { $0.id == targetID }
     }
 }

@@ -339,6 +339,16 @@ final class PeopleTests: XCTestCase {
         }
     }
 
+    func testICloudPhotosAreAnalyzedOnWiFiUnlessTurnedOff() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: PeopleSettings.iCloudOnWiFiKey)
+        defer { defaults.set(saved, forKey: PeopleSettings.iCloudOnWiFiKey) }
+        defaults.removeObject(forKey: PeopleSettings.iCloudOnWiFiKey)
+        XCTAssertTrue(PeopleSettings.downloadsOnWiFi, "처음에는 켜져 있다")
+        PeopleSettings.downloadsOnWiFi = false
+        XCTAssertFalse(PeopleSettings.downloadsOnWiFi, "끈 사람은 끈 채로 둔다")
+    }
+
     func testCloudOnlyPhotosAreSkippedUntilDownloadsAreAllowed() async throws {
         let (store, _) = try makeStore()
         let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())

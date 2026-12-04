@@ -38,9 +38,11 @@ struct PhotoKitFaceSource: FacePhotoSource {
         let options = PHFetchOptions()
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         // 스크린샷은 보지 않는다. 분석할 사진이 줄고, 영상 통화·SNS 캡처에서 엉뚱한 사람이 생기지 않는다.
-        options.predicate = NSPredicate(format: "(mediaSubtypes & %d) == 0", PHAssetMediaSubtype.photoScreenshot.rawValue)
+        // 가져오기 조건의 비트 연산(`mediaSubtypes & …`)은 스크린샷이 아닌 사진까지 뺀다(시뮬레이터 사진 6장 중 5장). 가져온 뒤 거른다.
         var ids: [String] = []
-        PHAsset.fetchAssets(with: .image, options: options).enumerateObjects { asset, _, _ in ids.append(asset.localIdentifier) }
+        PHAsset.fetchAssets(with: .image, options: options).enumerateObjects { asset, _, _ in
+            if !asset.mediaSubtypes.contains(.photoScreenshot) { ids.append(asset.localIdentifier) }
+        }
         return ids
     }
 
@@ -294,6 +296,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
 
     /// UI 테스트·캡처용(`-peopleDemo YES`): 시뮬레이터는 Vision 얼굴 찾기가 돌지 않아, 메모리 저장소에
     /// 보관함 사진으로 두 사람을 만들어 둔다. 실제 분석은 하지 않는다.
+    /// 시뮬레이터 기본 사진은 6장이라, 첫 사람은 앞 6장에, 둘째 사람은 목록 위에 보이도록(사진 5장 이상) 앞 5장에 함께 나온 것으로 둔다.
     private func seedDemoIfRequested() -> Bool {
         guard UserDefaults.standard.bool(forKey: "peopleDemo") else { return false }
         // 켜짐 상태는 실행 인자(`-people.enabled YES`)로 준다. 기기 설정에 남기지 않는다.
@@ -303,13 +306,15 @@ final class PeopleIndexer: NSObject, ObservableObject {
         self.store = store
         let ids = PhotoKitFaceSource().assetIDs()
         Task {
-            for (index, id) in ids.prefix(10).enumerated() {
-                let person = index < 6 ? 0 : 1
+            func face(_ person: Int, _ index: Int, x: CGFloat) -> (box: CGRect, embedding: [Float], quality: Float) {
                 var vector = [Float](repeating: 0, count: 128)
                 vector[person] = 1
                 vector[2 + index] = 0.05
-                await store.add(assetID: id, faces: [(CGRect(x: 0.3, y: 0.2, width: 0.4, height: 0.4), vector, 0.8)],
-                                clusterer: clusterer)
+                return (CGRect(x: x, y: 0.2, width: 0.3, height: 0.3), vector, 0.8)
+            }
+            for (index, id) in ids.prefix(6).enumerated() {
+                let faces = [face(0, index, x: 0.1)] + (index < PersonSummary.frequentMinimum ? [face(1, index, x: 0.6)] : [])
+                await store.add(assetID: id, faces: faces, clusterer: clusterer)
             }
             await store.recluster(using: clusterer)
             revision += 1

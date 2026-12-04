@@ -27,32 +27,9 @@ final class AutoClassifierTests: XCTestCase {
 
     private var loose: AutoClassifier.Thresholds {
         var value = AutoClassifier.Thresholds()
-        value.yearMinimum = 3
         value.tripMinimum = 4
         value.sceneMinimum = 2
         return value
-    }
-
-    // MARK: 연도
-
-    func testYearSuggestsNewAlbumOnlyWithEnoughPhotos() {
-        let photos = (0..<3).map { photo("a\($0)", date(2023, 5, $0 + 1)) } + [photo("b0", date(2022, 1, 1))]
-        let found = AutoClassifier.suggestions(photos: photos, albums: [], thresholds: loose, calendar: calendar)
-        let years = found.filter { if case .year = $0.source { true } else { false } }
-        XCTAssertEqual(years.map(\.title), ["2023년"], "한 장뿐인 2022년은 새 앨범으로 제안하지 않는다")
-        XCTAssertNil(years.first?.targetAlbumID)
-        XCTAssertEqual(years.first?.newKind, .year)
-        XCTAssertEqual(years.first?.assetIDs, ["a0", "a1", "a2"])
-    }
-
-    func testYearFillsExistingYearAlbumWithMissingPhotosOnly() {
-        let album = AlbumSnapshot(id: UUID(), title: "2022년", kind: .year, assetIDs: ["b0"])
-        let photos = [photo("b0", date(2022, 1, 1)), photo("b1", date(2022, 3, 1))]
-        let found = AutoClassifier.suggestions(photos: photos, albums: [album], thresholds: loose, calendar: calendar)
-        let year = found.first { $0.id == "year-2022" }
-        XCTAssertEqual(year?.targetAlbumID, album.id, "이미 있는 연도 앨범에는 한 장이라도 채우자고 한다")
-        XCTAssertEqual(year?.assetIDs, ["b1"])
-        XCTAssertEqual(year?.detail, "‘2022년’에 빠진 사진 1장")
     }
 
     // MARK: 여행
@@ -135,11 +112,29 @@ final class AutoClassifierTests: XCTestCase {
     }
 
     func testDismissedSuggestionsStayHidden() {
-        let photos = (0..<3).map { photo("a\($0)", date(2023, 5, $0 + 1)) }
+        let photos = (0..<3).map { photo("a\($0)", date(2023, 5, $0 + 1), scenes: [.pets]) }
         XCTAssertFalse(AutoClassifier.suggestions(photos: photos, albums: [], thresholds: loose, calendar: calendar).isEmpty)
         XCTAssertTrue(AutoClassifier.suggestions(
-            photos: photos, albums: [], dismissed: ["year-2023"], thresholds: loose, calendar: calendar
+            photos: photos, albums: [], dismissed: ["scene-pets"], thresholds: loose, calendar: calendar
         ).isEmpty)
+    }
+
+    func testYearsAreNotSuggestedAsAlbums() {
+        let photos = (0..<20).map { photo("a\($0)", date(2023, 5, $0 + 1)) }
+        XCTAssertTrue(AutoClassifier.suggestions(photos: photos, albums: [], thresholds: loose, calendar: calendar).isEmpty,
+                      "연도는 정리 탭의 연도 표시로 보므로 앨범으로 묶자고 하지 않는다")
+    }
+
+    // MARK: 정리 탭 연도 막대
+
+    func testYearMarksStartWhereEachYearBeginsAndSkipUndatedPhotos() {
+        let items = ["a", "b", "nodate", "c", "d", "e"]
+        let years = ["a": 2025, "b": 2025, "c": 2024, "d": 2021, "e": 2021]
+        let marks = YearMark.marks(for: items, years: years)
+        XCTAssertEqual(marks, [YearMark(year: 2025, index: 0), YearMark(year: 2024, index: 3), YearMark(year: 2021, index: 4)])
+        XCTAssertEqual(YearMark.year(at: 2, in: marks), 2025)
+        XCTAssertEqual(YearMark.year(at: 3, in: marks), 2024)
+        XCTAssertEqual(YearMark.year(at: 5, in: marks), 2021)
     }
 
     // MARK: 장면 기록

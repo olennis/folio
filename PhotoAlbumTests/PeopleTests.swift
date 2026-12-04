@@ -455,6 +455,29 @@ final class PersonSuggestionTests: XCTestCase {
         (0..<count).map { PeopleTests.embedding(person: person, jitter: $0) }
     }
 
+    func testUnlinkedPersonAlbumIsMatchedByOverlappingPhotos() {
+        let haon = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: (0..<10).map { "p\($0)" })
+        let other = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p0", "p1", "x1", "x2", "x3", "x4", "x5"])
+        let album = AlbumSnapshot(id: UUID(), title: "Haon", kind: .person, assetIDs: Set((0..<8).map { "p\($0)" }))
+        let links = AutoClassifier.inferredLinks([other, haon], albums: [album])
+        XCTAssertEqual(links.count, 1, "한 앨범에는 한 사람")
+        XCTAssertEqual(links[0].personID, haon.id, "겹치는 사진이 많은 사람")
+        XCTAssertEqual(links[0].albumID, album.id)
+        XCTAssertTrue(links[0].needsName)
+        XCTAssertEqual(Set(links[0].missing), ["p8", "p9"])
+    }
+
+    func testInferredLinkNeedsMostOfThePersonsPhotosInAPersonAlbum() {
+        let person = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: (0..<10).map { "p\($0)" })
+        let few = AlbumSnapshot(id: UUID(), title: "Haon", kind: .person, assetIDs: ["p0", "p1", "p2", "p3"])
+        let year = AlbumSnapshot(id: UUID(), title: "2024년", kind: .year, assetIDs: Set(person.assetIDs))
+        XCTAssertTrue(AutoClassifier.inferredLinks([person], albums: [few, year]).isEmpty)
+        var linked = person
+        linked.albumID = few.id
+        let full = AlbumSnapshot(id: few.id, title: "Haon", kind: .person, assetIDs: Set(person.assetIDs))
+        XCTAssertTrue(AutoClassifier.inferredLinks([linked], albums: [full]).isEmpty, "이미 이어진 사람은 그대로")
+    }
+
     func testSamePersonIsAskedOnlyForCloseUnlinkedPeople() {
         let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
         let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))

@@ -53,7 +53,6 @@ final class AutoClassifyModel: ObservableObject {
         // 캡처와 UI 테스트용: 시뮬레이터의 사진 몇 장으로도 제안이 나오게 한다(`-autoMinimum 1`).
         let minimum = defaults.integer(forKey: "autoMinimum")
         if minimum > 0 {
-            value.yearMinimum = minimum
             value.tripMinimum = minimum
             value.sceneMinimum = minimum
             value.personMinimum = minimum
@@ -72,9 +71,10 @@ final class AutoClassifyModel: ObservableObject {
         // 인물은 켜 둔 Pro 사용자만. 얼굴 저장소는 앨범 저장소와 따로 있다.
         let people = ProStore.shared.isPro && PeopleSettings.isEnabled ? PeopleIndexer.shared.container : nil
         refreshTask = Task {
-            let found = await Self.compute(container: container, people: people, dismissed: dismissed,
-                                           dismissedPersonPhotos: dismissedPersonPhotos, thresholds: thresholds)
+            let (found, links) = await Self.compute(container: container, people: people, dismissed: dismissed,
+                                                    dismissedPersonPhotos: dismissedPersonPhotos, thresholds: thresholds)
             guard !Task.isCancelled else { return }
+            if !links.isEmpty { await save(links) }
             // 카드는 바로 보여 주고, 여행 지명은 네트워크로 받아 오는 대로 고친다.
             suggestions = withKnownNames(found)
             isRefreshing = false
@@ -177,6 +177,16 @@ final class AutoClassifyModel: ObservableObject {
         await PeopleIndexer.shared.reject(source, notSameAs: target)
     }
 
+    /// 사진이 겹쳐서 찾은 사람과 인물 앨범을 저장한다. 앨범 이름을 그 사람 이름으로 삼고,
+    /// 그때 앨범 밖에 있던 사진은 넘긴 것으로 기억해 새로 찾은 사진만 채우기로 묻는다.
+    private func save(_ links: [InferredLink]) async {
+        for link in links {
+            rememberSkipped(link.missing, for: link.personID)
+            if link.needsName { await PeopleIndexer.shared.rename(link.personID, to: link.title) }
+            await PeopleIndexer.shared.link(link.personID, toAlbum: link.albumID)
+        }
+    }
+
     // MARK: 계산
 
     nonisolated private static func compute(
@@ -185,7 +195,7 @@ final class AutoClassifyModel: ObservableObject {
         dismissed: Set<String>,
         dismissedPersonPhotos: [UUID: Set<String>],
         thresholds: AutoClassifier.Thresholds
-    ) async -> [AutoSuggestion] {
+    ) async -> ([AutoSuggestion], [InferredLink]) {
         var photos = await Task.detached(priority: .userInitiated) { libraryPhotos() }.value
         let scenes = await SceneIndex.shared.scenes(for: photos.map(\.id))
         for index in photos.indices {
@@ -194,9 +204,17 @@ final class AutoClassifyModel: ObservableObject {
         let snapshot = photos
         return await Task.detached(priority: .userInitiated) {
             let albums = albumSnapshots(ModelContext(container))
-            let people = peopleContainer.map { personSnapshots(ModelContext($0)) } ?? []
-            return AutoClassifier.suggestions(photos: snapshot, albums: albums, people: people, dismissed: dismissed,
-                                              dismissedPersonPhotos: dismissedPersonPhotos, thresholds: thresholds)
+            var people = peopleContainer.map { personSnapshots(ModelContext($0)) } ?? []
+            // 연결 없이 만든 인물 앨범의 사람을 찾아, 이번 제안부터 그 앨범의 사람으로 본다.
+            let links = AutoClassifier.inferredLinks(people, albums: albums)
+            var skipped = dismissedPersonPhotos
+            for link in links {
+                if let index = people.firstIndex(where: { $0.id == link.personID }) { people[index].albumID = link.albumID }
+                skipped[link.personID, default: []].formUnion(link.missing)
+            }
+            let found = AutoClassifier.suggestions(photos: snapshot, albums: albums, people: people, dismissed: dismissed,
+                                                   dismissedPersonPhotos: skipped, thresholds: thresholds)
+            return (found, links)
         }.value
     }
 
@@ -282,7 +300,7 @@ extension AutoSuggestion {
             let days = start.formatted(.dateTime.year().month().day())
             let last = end.formatted(.dateTime.month().day())
             return Calendar.current.isDate(start, inSameDayAs: end) ? "\(days) · \(count)" : "\(days)–\(last) · \(count)"
-        case .year, .scene, .person:
+        case .scene, .person:
             return targetAlbumID == nil ? "새 앨범 · \(count)" : "‘\(title)’에 빠진 \(count)"
         case .samePerson:
             return "‘\(title)’과 같은 사람인가요? · \(count)"
@@ -291,7 +309,6 @@ extension AutoSuggestion {
 
     var reason: String {
         switch source {
-        case .year: "같은 해에 찍은 사진"
         case .trip: "집에서 먼 곳에서 며칠 동안 찍은 사진"
         case .scene(let scene): "\(scene.albumTitle) 사진으로 보여요"
         case .person: "같은 사람이 나온 사진"

@@ -41,7 +41,7 @@ struct LibraryView: View {
                 if !allAlbums.isEmpty {
                     Picker("종류", selection: $filter) {
                         Text("전체").tag(AlbumKind?.none)
-                        ForEach([AlbumKind.year, .person, .place]) { kind in
+                        ForEach([AlbumKind.person, .place]) { kind in
                             Text(kind.label).tag(AlbumKind?.some(kind))
                         }
                     }
@@ -62,7 +62,7 @@ struct LibraryView: View {
                     ContentUnavailableView {
                         Label("앨범이 없습니다", systemImage: "rectangle.stack")
                     } description: {
-                        Text("연도, 인물, 여행처럼 묶고 싶은 단위로 첫 앨범을 만들어 보세요.")
+                        Text("인물, 여행처럼 묶고 싶은 단위로 첫 앨범을 만들어 보세요.")
                     } actions: {
                         Button("새로운 앨범") { beginCreate() }
                             .buttonStyle(.borderedProminent)

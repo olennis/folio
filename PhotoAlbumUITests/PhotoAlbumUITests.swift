@@ -457,8 +457,8 @@ final class PhotoAlbumUITests: XCTestCase {
     func testFreeUserSeesLockedPeopleAndPaywall() {
         relaunch(["-forcePro", "NO"])
         openOrganize()
-        let locked = app.buttons["locked-people"]
-        XCTAssertTrue(locked.waitForExistence(timeout: 10), "무료는 인물이 잠겨 있다")
+        let locked = app.buttons["locked-auto"]
+        XCTAssertTrue(locked.waitForExistence(timeout: 10), "무료는 자동 분류(인물 포함)가 잠겨 있다")
         locked.tap()
         XCTAssertTrue(app.staticTexts["paywall-headline"].waitForExistence(timeout: 5))
     }
@@ -480,13 +480,16 @@ final class PhotoAlbumUITests: XCTestCase {
     func testPeopleCanBeNamedCorrectedAndMerged() {
         relaunch(["-forcePro", "YES", "-peopleDemo", "YES", "-people.enabled", "YES"])
         openOrganize()
-        let chips = app.buttons.matching(identifier: "person-chip")
-        XCTAssertTrue(chips.firstMatch.waitForExistence(timeout: 15), "찾은 사람이 정리 탭에 보인다")
-        XCTAssertEqual(chips.count, 2)
-        shot("25-people-section")
+        let all = app.buttons["people-all"]
+        XCTAssertTrue(all.waitForExistence(timeout: 15), "찾은 사람이 있으면 자동 분류에 인물 입구가 보인다")
+        all.tap()
+        let cells = app.buttons.matching(identifier: "person-cell")
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(cells.count, 2)
+        shot("25-people-list")
 
         // 사진이 많은 사람(6장)을 열어 이름을 붙인다.
-        chips.element(boundBy: 0).tap()
+        cells.element(boundBy: 0).tap()
         let photos = app.buttons.matching(identifier: "person-photo")
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(photos.count, 6)
@@ -510,11 +513,8 @@ final class PhotoAlbumUITests: XCTestCase {
 
         // 인물 전체에서 다른 사람을 서윤에게 합친다.
         app.navigationBars.buttons.firstMatch.tap()
-        app.buttons["people-all"].tap()
-        let cells = app.buttons.matching(identifier: "person-cell")
         XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(cells.count, 2)
-        shot("27-people-list")
         // 선택 모드에서 두 사람을 골라 한 번에 합친다.
         app.buttons["people-select"].tap()
         let merge = app.buttons["people-merge-selected"]
@@ -650,7 +650,7 @@ final class PhotoAlbumUITests: XCTestCase {
         locked.tap()
         let headline = app.staticTexts["paywall-headline"]
         XCTAssertTrue(headline.waitForExistence(timeout: 5))
-        XCTAssertTrue(headline.label.contains("연도·여행·장면"), headline.label)
+        XCTAssertTrue(headline.label.contains("여행·장면·인물"), headline.label)
         app.buttons["닫기"].tap()
     }
 

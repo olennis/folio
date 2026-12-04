@@ -63,6 +63,16 @@ struct PersonSnapshot: Sendable, Equatable {
     var excluded: Set<UUID> = []
 }
 
+/// 사진이 겹쳐서 찾은 사람과 인물 앨범의 짝. 저장해 두면 다음부터는 ID로 잇는다.
+struct InferredLink: Sendable, Equatable {
+    let personID: UUID
+    let albumID: UUID
+    let title: String
+    let needsName: Bool
+    /// 이을 때 이미 앨범 밖에 있던 사진. 사용자가 일부러 뺀 것으로 보고 채우기로 묻지 않는다.
+    let missing: [String]
+}
+
 /// 자동 분류가 보는 앨범 한 개의 요약. 모델 객체 대신 값으로 넘겨 백그라운드에서 쓴다.
 struct AlbumSnapshot: Sendable, Equatable {
     let id: UUID
@@ -89,7 +99,6 @@ struct Coordinate: Sendable, Equatable {
 /// 자동 분류 제안 하나: 사진 몇 장을 새 앨범으로 만들거나, 이미 있는 앨범에 채우자는 것.
 struct AutoSuggestion: Identifiable, Sendable, Equatable {
     enum Source: Sendable, Equatable {
-        case year(Int)
         case trip(start: Date, end: Date)
         case scene(SceneCategory)
         case person(UUID)
@@ -110,9 +119,16 @@ struct AutoSuggestion: Identifiable, Sendable, Equatable {
     /// 여행의 가운데 지점. 지명을 붙이는 데 쓴다.
     let center: Coordinate?
 
+    /// 인물 앨범 제안이나 "같은 사람인가요?".
+    var isPerson: Bool {
+        switch source {
+        case .person, .samePerson: true
+        default: false
+        }
+    }
+
     var symbol: String {
         switch source {
-        case .year: "calendar"
         case .trip: "airplane"
         case .scene(let scene): scene.symbol
         case .person: "person.crop.circle"
@@ -121,11 +137,10 @@ struct AutoSuggestion: Identifiable, Sendable, Equatable {
     }
 }
 
-/// 사진 보관함을 연도·여행·장면으로 묶어 앨범을 제안한다. 상태 없는 계산이라 어느 스레드에서 불러도 된다.
+/// 사진 보관함을 여행·장면·인물로 묶어 앨범을 제안한다. 상태 없는 계산이라 어느 스레드에서 불러도 된다.
 enum AutoClassifier {
     struct Thresholds: Sendable {
         /// 새 연도 앨범을 제안할 최소 사진 수. 이미 있는 연도 앨범을 채울 때는 한 장이라도 제안한다.
-        var yearMinimum = 10
         var tripMinimum = 12
         var sceneMinimum = 8
         /// 새 인물 앨범을 제안할 최소 사진 수.
@@ -155,43 +170,10 @@ enum AutoClassifier {
     ) -> [AutoSuggestion] {
         let dated = photos.filter { $0.takenAt != nil }.sorted { $0.takenAt! < $1.takenAt! }
         let all = trips(dated, albums: albums, thresholds: thresholds, calendar: calendar)
-            + years(dated, albums: albums, thresholds: thresholds, calendar: calendar)
             + scenes(dated, albums: albums, thresholds: thresholds)
             + Self.people(people, photos: photos, albums: albums, dismissedPhotos: dismissedPersonPhotos, thresholds: thresholds)
             + samePerson(people, albums: albums, thresholds: thresholds)
         return all.filter { !dismissed.contains($0.id) }
-    }
-
-    // MARK: 연도
-
-    static func years(
-        _ dated: [LibraryPhoto],
-        albums: [AlbumSnapshot],
-        thresholds: Thresholds,
-        calendar: Calendar
-    ) -> [AutoSuggestion] {
-        var byYear: [Int: [String]] = [:]
-        for photo in dated {
-            byYear[calendar.component(.year, from: photo.takenAt!), default: []].append(photo.id)
-        }
-        var result: [AutoSuggestion] = []
-        for year in byYear.keys.sorted(by: >) {
-            let ids = byYear[year] ?? []
-            let target = albums.first { $0.kind == .year && Album.year(in: $0.title) == year }
-            let missing = ids.filter { !(target?.assetIDs.contains($0) ?? false) }
-            let enough = target == nil ? missing.count >= thresholds.yearMinimum : !missing.isEmpty
-            guard enough else { continue }
-            result.append(AutoSuggestion(
-                id: "year-\(year)",
-                source: .year(year),
-                title: target?.title ?? "\(year)년",
-                assetIDs: missing,
-                targetAlbumID: target?.id,
-                newKind: .year,
-                center: nil
-            ))
-        }
-        return result
     }
 
     // MARK: 여행
@@ -304,6 +286,34 @@ enum AutoClassifier {
     static func album(of person: PersonSnapshot, in albums: [AlbumSnapshot]) -> AlbumSnapshot? {
         if let id = person.albumID, let linked = albums.first(where: { $0.id == id }) { return linked }
         return person.name.flatMap { name in albums.first { $0.kind == .person && $0.title == name } }
+    }
+
+    /// 사람과 이어지지 않은 인물 앨범(연결 기능 전에 만들었거나 직접 만든 앨범)에서 그 사람을 찾는다.
+    /// 사람 사진의 절반 이상, 3장 이상이 한 인물 앨범에 들어 있으면 그 앨범의 사람으로 본다.
+    /// 한 앨범에는 한 사람만, 겹치는 사진이 많은 짝부터 잇는다. `missing`은 그 사람 사진 가운데 앨범에 없는 것.
+    static func inferredLinks(_ people: [PersonSnapshot], albums: [AlbumSnapshot]) -> [InferredLink] {
+        var taken = Set(people.compactMap { album(of: $0, in: albums)?.id })
+        let candidates = albums.filter { $0.kind == .person && !taken.contains($0.id) }
+        var pairs: [(person: PersonSnapshot, album: AlbumSnapshot, overlap: Int)] = []
+        for person in people where !person.isHidden && album(of: person, in: albums) == nil {
+            for album in candidates {
+                let overlap = person.assetIDs.reduce(0) { $0 + (album.assetIDs.contains($1) ? 1 : 0) }
+                if overlap >= 3, overlap * 2 >= person.assetIDs.count { pairs.append((person, album, overlap)) }
+            }
+        }
+        var linked = Set<UUID>()
+        var result: [InferredLink] = []
+        for pair in pairs.sorted(by: { $0.overlap > $1.overlap })
+        where !linked.contains(pair.person.id) && !taken.contains(pair.album.id) {
+            linked.insert(pair.person.id)
+            taken.insert(pair.album.id)
+            result.append(InferredLink(
+                personID: pair.person.id, albumID: pair.album.id, title: pair.album.title,
+                needsName: pair.person.name == nil,
+                missing: pair.person.assetIDs.filter { !pair.album.assetIDs.contains($0) }
+            ))
+        }
+        return result
     }
 
     /// 같은 사람이 나온 사진을 인물 앨범으로. 이어진 인물 앨범이 있으면 빠진 사진을 채운다.

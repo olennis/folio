@@ -4,7 +4,7 @@ import SwiftUI
 /// Folio Pro 결제 화면. 어디서 열렸는지에 따라 첫 문장만 바뀐다.
 struct ProPaywall: View {
     enum Reason: String, Identifiable {
-        case albumLimit, suggestions, memories, autoClassify, secretAlbum, people, upgrade
+        case albumLimit, suggestions, memories, autoClassify, secretAlbum, upgrade
         var id: String { rawValue }
 
         var headline: String {
@@ -16,11 +16,9 @@ struct ProPaywall: View {
             case .memories:
                 "몇 년 전 오늘 찍은 사진이 든 앨범을 홈에 꺼내 드려요."
             case .autoClassify:
-                "사진을 연도·여행·장면별로 알아서 묶어 앨범을 제안해 드려요."
+                "사진을 여행·장면·인물별로 알아서 묶어 앨범을 제안해 드려요. 얼굴 분석은 기기 안에서만 해요."
             case .secretAlbum:
                 "고른 앨범을 잠가 두고 Face ID로만 열 수 있어요."
-            case .people:
-                "같은 사람이 나온 사진을 찾아 인물 앨범으로 묶어 드려요. 얼굴 분석은 기기 안에서만 해요."
             case .upgrade:
                 "앨범을 제한 없이 만들고, 앨범 추천과 지난 오늘을 받아 보세요."
             }

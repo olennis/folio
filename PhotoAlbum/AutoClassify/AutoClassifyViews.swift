@@ -1,49 +1,70 @@
 import SwiftData
 import SwiftUI
 
-/// 정리 탭 맨 위의 "자동 분류". Pro는 제안 카드, 무료는 제안이 있을 때만 잠긴 줄을 본다.
+/// 정리 탭 맨 위의 "자동 분류". Pro는 제안 카드, 무료는 잠긴 줄을 본다.
+/// 인물 앨범 제안도 여기서 하므로, 인물 찾기 켜기·진행률·인물 관리 입구도 이 섹션이 맡는다.
 struct AutoClassifySection: View {
+    @Environment(\.modelContext) private var context
     @ObservedObject private var model = AutoClassifyModel.shared
     @ObservedObject private var pro = ProStore.shared
+    @ObservedObject private var indexer = PeopleIndexer.shared
+    @AppStorage(PeopleSettings.enabledKey) private var peopleEnabled = false
+    /// 찾은 사람(얼굴 표시용). 비어 있지 않으면 인물 화면 입구를 띄운다.
+    @State private var faces: [UUID: PersonSummary] = [:]
     @State private var reviewing: AutoSuggestion?
     @State private var paywall: ProPaywall.Reason?
+    @State private var consent = false
 
     var body: some View {
         let items = model.suggestions
-        Group {
-            if !items.isEmpty || (pro.isPro && model.sceneProgress != nil) {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("자동 분류")
-                            .font(.title3.bold())
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        if pro.isPro, let progress = model.sceneProgress {
-                            Text("사진 살펴보는 중 \(progress.done.formatted())/\(progress.total.formatted())")
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("자동 분류")
+                        .font(.title3.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if pro.isPro, peopleEnabled, !faces.isEmpty {
+                        NavigationLink { PeopleView() } label: {
+                            Label("인물", systemImage: "person.2")
                         }
-                    }
-                    .padding(.horizontal, 20)
-
-                    if pro.isPro {
-                        cards(items)
-                    } else {
-                        Button { paywall = .autoClassify } label: {
-                            LockedRow(
-                                title: "자동으로 묶을 앨범 \(items.count)개",
-                                detail: "Folio Pro에서 연도·여행·장면별로 묶어 드려요"
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.horizontal, 20)
-                        .accessibilityIdentifier("locked-auto")
+                        .font(.subheadline)
+                        .accessibilityIdentifier("people-all")
                     }
                 }
-                .padding(.bottom, 16)
+                if pro.isPro, let progress = progressText {
+                    Text(progress)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .accessibilityIdentifier("auto-progress")
+                }
+            }
+            .padding(.horizontal, 20)
+
+            if !pro.isPro {
+                Button { paywall = .autoClassify } label: {
+                    LockedRow(
+                        title: items.isEmpty ? "앨범 자동으로 묶기" : "자동으로 묶을 앨범 \(items.count)개",
+                        detail: "Folio Pro에서 여행·장면·인물별로 묶어 드려요"
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .accessibilityIdentifier("locked-auto")
+            } else {
+                if !peopleEnabled {
+                    Button { consent = true } label: {
+                        LockedRow(title: "인물 찾기 켜기", detail: "같은 사람이 나온 사진을 인물 앨범으로 묶어 드려요. 얼굴 분석은 기기 안에서만 해요", symbol: "person.crop.circle.badge.plus", badge: "켜기")
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .accessibilityIdentifier("people-enable")
+                }
+                if !items.isEmpty { cards(items) }
             }
         }
+        .padding(.bottom, 16)
         .sheet(item: $reviewing) { item in
             if case .samePerson = item.source {
                 SamePersonSheet(suggestion: item)
@@ -52,13 +73,46 @@ struct AutoClassifySection: View {
             }
         }
         .sheet(item: $paywall) { ProPaywall(reason: $0) }
+        .sheet(isPresented: $consent) { PeopleConsentView() }
+        .task(id: "\(indexer.revision)#\(peopleEnabled)") { reloadPeople() }
+        // 얼굴을 다 살펴보면 인물 앨범 제안을 새로 구한다.
+        .onChange(of: indexer.progress == nil) { _, idle in
+            if idle, peopleEnabled, pro.isPro { model.refresh(container: context.container) }
+        }
+    }
+
+    /// 카드에 띄울 얼굴. 같은 사람인가요는 두 얼굴을 나란히.
+    private func faces(for item: AutoSuggestion) -> [PersonSummary] {
+        switch item.source {
+        case .person(let id): [faces[id]].compactMap { $0 }
+        case .samePerson(let source, let target): [faces[source], faces[target]].compactMap { $0 }
+        default: []
+        }
+    }
+
+    /// 장면·얼굴 분석 진행. 둘 다 돌면 한 줄에 같이 보인다.
+    private var progressText: String? {
+        var parts: [String] = []
+        if let p = model.sceneProgress { parts.append("사진 살펴보는 중 \(p.done.formatted())/\(p.total.formatted())") }
+        if peopleEnabled, let p = indexer.progress { parts.append("얼굴 찾는 중 \(p.done.formatted())/\(p.total.formatted())") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func reloadPeople() {
+        guard peopleEnabled, let container = indexer.container else {
+            faces = [:]
+            return
+        }
+        let people = PeopleQuery.people(in: container, includeHidden: true, minimumPhotos: 0)
+        faces = Dictionary(people.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func cards(_ items: [AutoSuggestion]) -> some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
-                ForEach(items) { item in
-                    Button { reviewing = item } label: { SuggestionCard(suggestion: item) }
+                // 인물 제안을 앞에 둔다.
+                ForEach(items.filter(\.isPerson) + items.filter { !$0.isPerson }) { item in
+                    Button { reviewing = item } label: { SuggestionCard(suggestion: item, faces: faces(for: item)) }
                         .buttonStyle(PressableStyle())
                         .accessibilityIdentifier("auto-suggestion")
                 }
@@ -71,13 +125,14 @@ struct AutoClassifySection: View {
     }
 }
 
-/// 제안 카드 한 장: 대표 사진, 앨범 이름, 설명.
+/// 제안 카드 한 장: 대표 사진, 앨범 이름, 설명. 인물 제안은 흐린 사진 위에 얼굴을 크게 띄운다.
 private struct SuggestionCard: View {
     let suggestion: AutoSuggestion
+    var faces: [PersonSummary] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AlbumCover(identifier: suggestion.assetIDs.first, pixels: 500)
+            cover
                 .frame(width: 180, height: 132)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(alignment: .topLeading) {
@@ -102,6 +157,26 @@ private struct SuggestionCard: View {
         .frame(width: 180, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var cover: some View {
+        if faces.isEmpty {
+            AlbumCover(identifier: suggestion.assetIDs.first, pixels: 500)
+        } else {
+            ZStack {
+                AlbumCover(identifier: suggestion.assetIDs.first, pixels: 200)
+                    .blur(radius: 14)
+                    .overlay(Color.black.opacity(0.25))
+                HStack(spacing: -18) {
+                    ForEach(faces) { face in
+                        FaceThumbnail(assetID: face.faceAssetID, box: face.faceBox, size: faces.count > 1 ? 80 : 96)
+                            .overlay(Circle().strokeBorder(.white, lineWidth: 3))
+                            .shadow(color: .black.opacity(0.3), radius: 6, y: 2)
+                    }
+                }
+            }
+            .accessibilityIdentifier("auto-suggestion-face")
+        }
     }
 }
 

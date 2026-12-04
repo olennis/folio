@@ -18,6 +18,11 @@ struct OrganizeView: View {
     @State private var albumNames: [String: [String]] = [:]
     /// 지금 격자에 보이는 사진. 그릴 때마다 수천 장을 거르지 않게 미리 구해 둔다.
     @State private var items: [String] = []
+    /// 사진마다 찍은 해. 격자 오른쪽 연도 막대에 쓴다.
+    @State private var photoYears: [String: Int] = [:]
+    @State private var yearMarks: [YearMark] = []
+    /// 스크롤마다 바뀌므로 지켜보지 않고 들고만 있는다(막대만 지켜본다).
+    @State private var yearScroll = YearScrollState()
     @AppStorage("organizeShowsAll") private var showsAll = false
     @State private var reloadToken = 0
     @State private var loaded = false
@@ -68,7 +73,6 @@ struct OrganizeView: View {
                 } else if items.isEmpty {
                     ScrollView {
                         AutoClassifySection()
-                        PeopleSection()
                         scopePicker
                         if showsAll {
                             ContentUnavailableView("사진이 없습니다", systemImage: "photo")
@@ -144,6 +148,15 @@ struct OrganizeView: View {
             ScrollView {
                 gridContent(items, proxy: proxy)
             }
+            .overlay(alignment: .trailing) {
+                // 해가 둘 이상일 때만. 한 해뿐이면 넘길 곳이 없다.
+                if yearMarks.count > 1 {
+                    YearScrubber(state: yearScroll, marks: yearMarks, count: items.count) { index in
+                        guard items.indices.contains(index) else { return }
+                        proxy.scrollTo(items[index], anchor: .top)
+                    }
+                }
+            }
             // 끌어서 고르는 동안에는 손가락이 화면을 밀지 않는다. 끝으로 가면 대신 저절로 넘긴다.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.viewport = $0 }
             .sensoryFeedback(.selection, trigger: dragTicks)
@@ -154,7 +167,6 @@ struct OrganizeView: View {
         // 스크롤 뷰가 원래 내용을 쌓던 기본 간격 그대로.
         VStack {
             AutoClassifySection()
-            PeopleSection()
             scopePicker
             Text(showsAll
                  ? "사진 \(items.count.formatted())장 · 앨범에 든 사진도 다른 앨범에 넣을 수 있어요"
@@ -173,7 +185,13 @@ struct OrganizeView: View {
                     cell(id, isOn: selected.contains(id)).id(id)
                 }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.grid = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                geometry.grid = frame
+                // 화면 맨 위 줄의 첫 사진. 연도 막대가 지금 보는 해를 띄운다.
+                let top = geometry.viewport.minY - frame.minY
+                let row = top > 0 ? layout.row(at: top) : 0
+                yearScroll.scrolled(to: min(row * Self.gridColumns, max(items.count - 1, 0)))
+            }
             .background {
                 ScrollLongPress(
                     shouldBegin: { [geometry] in geometry.grid.contains($0) },
@@ -344,7 +362,10 @@ struct OrganizeView: View {
 
     private func updateItems() {
         let next = showsAll ? libraryIDs : libraryIDs.filter { albumNames[$0] == nil }
-        if next != items { items = next }
+        if next != items {
+            items = next
+            yearMarks = YearMark.marks(for: next, years: photoYears)
+        }
         // 보이지 않게 된 사진이 선택에 남아 같이 들어가지 않게 한다.
         selected.formIntersection(next)
     }
@@ -355,18 +376,25 @@ struct OrganizeView: View {
             return
         }
         let container = context.container
-        let (library, names) = await Task.detached(priority: .userInitiated) { () -> ([String], [String: [String]]) in
+        let (library, years, names) = await Task.detached(priority: .userInitiated) {
+            () -> ([String], [String: Int], [String: [String]]) in
             let options = PHFetchOptions()
             options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+            let calendar = Calendar.current
             var library: [String] = []
+            var years: [String: Int] = [:]
             PHAsset.fetchAssets(with: .image, options: options).enumerateObjects { asset, _, _ in
                 library.append(asset.localIdentifier)
+                if let date = asset.creationDate { years[asset.localIdentifier] = calendar.component(.year, from: date) }
             }
-            return (library, Self.albumNames(in: ModelContext(container)))
+            return (library, years, Self.albumNames(in: ModelContext(container)))
         }.value
         guard !Task.isCancelled else { return }
         libraryIDs = library
+        photoYears = years
         albumNames = names
+        // 사진은 같아도 날짜가 바뀌었을 수 있다.
+        yearMarks = YearMark.marks(for: items, years: years)
         updateItems()
         loaded = true
     }

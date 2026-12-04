@@ -268,6 +268,28 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(named.albumID, album.id)
     }
 
+    /// 무료는 인물 앨범과 한 사람만 잇는다. 이미 이어진 사람은 다른 앨범으로 옮겨 이을 수 있다.
+    @MainActor
+    func testFreeUsersLinkOnlyOnePerson() async throws {
+        try XCTSkipIf(ProStore.shared.isPro, "Pro로 켜진 기기에서는 한도가 없다")
+        let (store, faces) = try makeStore()
+        await add(store, person: 0, count: 4, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        PeopleIndexer.shared.configure(container: faces, source: FakeSource(ids: []),
+                                       pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        let found = people(faces)
+        let (first, second) = (found[0].id, found[1].id)
+
+        let linkedFirst = await PeopleIndexer.shared.link(first, toAlbum: UUID())
+        XCTAssertTrue(linkedFirst)
+        XCTAssertFalse(PeopleIndexer.shared.canLink(second))
+        let linkedSecond = await PeopleIndexer.shared.link(second, toAlbum: UUID())
+        XCTAssertFalse(linkedSecond, "두 번째 사람은 잇지 않는다")
+        XCTAssertNil(people(faces).first { $0.id == second }?.albumID)
+        XCTAssertTrue(PeopleIndexer.shared.canLink(first), "이미 이어진 사람은 된다")
+    }
+
     func testIndexingResumesWithoutRedoingPhotosAndDropsDeletedOnes() async throws {
         let (store, container) = try makeStore()
         let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())

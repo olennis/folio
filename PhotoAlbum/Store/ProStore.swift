@@ -14,6 +14,8 @@ final class ProStore: ObservableObject {
     nonisolated static let productID = "folio.pro"
     /// 무료로 만들 수 있는 앨범 수. 이미 더 많이 가진 앨범은 그대로 쓸 수 있다.
     nonisolated static let freeAlbumLimit = 5
+    /// 무료로 인물 앨범을 이어 둘 수 있는 사람 수. 한 사람으로 흐름 전체(찾기·이름·채우기)를 써 보게 한다.
+    nonisolated static let freePersonLimit = 1
 
     enum ProductState: Equatable {
         case loading, loaded, unavailable
@@ -82,6 +84,11 @@ final class ProStore: ObservableObject {
 
     func canCreateAlbum(currentCount: Int) -> Bool {
         isPro || currentCount < Self.freeAlbumLimit
+    }
+
+    /// 사람을 인물 앨범과 새로 이을 수 있는지. `linkedCount`는 지금 앨범과 이어진 사람 수.
+    func canLinkPerson(alreadyLinked: Bool, linkedCount: Int) -> Bool {
+        isPro || alreadyLinked || linkedCount < Self.freePersonLimit
     }
 
     /// 지금 가진 권리를 StoreKit에 다시 묻는다.

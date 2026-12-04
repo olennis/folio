@@ -60,8 +60,8 @@ final class AutoClassifyModel: ObservableObject {
         let dismissed = dismissed
         let dismissedPersonPhotos = dismissedPersonPhotos
         let thresholds = thresholds
-        // 인물은 켜 둔 Pro 사용자만. 얼굴 저장소는 앨범 저장소와 따로 있다.
-        let people = ProStore.shared.isPro && PeopleSettings.isEnabled ? PeopleIndexer.shared.container : nil
+        // 인물은 켜 둔 사람만. 얼굴 저장소는 앨범 저장소와 따로 있다.
+        let people = PeopleSettings.isEnabled ? PeopleIndexer.shared.container : nil
         refreshTask = Task {
             let (found, links) = await Self.compute(container: container, people: people, dismissed: dismissed,
                                                     dismissedPersonPhotos: dismissedPersonPhotos, thresholds: thresholds)

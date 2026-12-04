@@ -93,9 +93,11 @@ enum PeopleSettings {
         set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
     }
 
-    /// iCloud에만 있는 사진을 Wi‑Fi일 때 내려받아 분석할지. 기본은 끔(기기에 있는 사진만).
+    /// iCloud에만 있는 사진을 Wi‑Fi일 때 내려받아 분석할지. 기본은 켬: 대부분의 보관함은 사진 대부분이
+    /// iCloud에만 있고, 기기 안 썸네일(긴 변 120px 이하)로는 얼굴을 거의 찾지 못한다.
+    static let downloadsOnWiFiByDefault = true
     static var downloadsOnWiFi: Bool {
-        get { UserDefaults.standard.bool(forKey: iCloudOnWiFiKey) }
+        get { UserDefaults.standard.object(forKey: iCloudOnWiFiKey) as? Bool ?? downloadsOnWiFiByDefault }
         set { UserDefaults.standard.set(newValue, forKey: iCloudOnWiFiKey) }
     }
 }
@@ -149,13 +151,14 @@ final class PeopleIndexer: NSObject, ObservableObject {
     /// 도는 동안 사진이 바뀌었으면 끝난 뒤 한 번 더 본다.
     private var needsRerun = false
     private let wifi = NWPathMonitor(requiredInterfaceType: .wifi)
-    private var onWiFi = false
+    /// 데이터 걱정 없는 Wi‑Fi에 연결돼 있는지. 감지가 아직 안 끝났으면 nil.
+    private var onWiFi: Bool?
 
     override init() {
         super.init()
         wifi.pathUpdateHandler = { path in
             let ok = path.status == .satisfied && !path.isExpensive && !path.isConstrained
-            Task { @MainActor in PeopleIndexer.shared.onWiFi = ok }
+            Task { @MainActor in PeopleIndexer.shared.wifiChanged(ok) }
         }
         wifi.start(queue: .global(qos: .utility))
     }
@@ -208,8 +211,10 @@ final class PeopleIndexer: NSObject, ObservableObject {
         let source = source
         let clusterer = clusterer
         let reclusterEvery = reclusterEvery
-        let allowNetwork = PeopleSettings.downloadsOnWiFi && onWiFi
         task = Task { [weak self] in
+            // Wi‑Fi 감지가 끝나기 전에 시작하면(앱을 막 켰거나 백그라운드에서 깨어났을 때) iCloud 사진을 건너뛴다.
+            await self?.waitForNetworkState()
+            let allowNetwork = await MainActor.run { PeopleSettings.downloadsOnWiFi && self?.onWiFi == true }
             await Self.run(store: store, source: source, pipeline: pipeline, clusterer: clusterer,
                            reclusterEvery: reclusterEvery, allowNetwork: allowNetwork) { done, total in
                 await MainActor.run {
@@ -229,6 +234,23 @@ final class PeopleIndexer: NSObject, ObservableObject {
                     self.start()
                 }
             }
+        }
+    }
+
+    /// Wi‑Fi에 붙으면 건너뛴 iCloud 사진을 이어서 본다.
+    private func wifiChanged(_ ok: Bool) {
+        let joined = ok && onWiFi != true
+        onWiFi = ok
+        guard joined, PeopleSettings.downloadsOnWiFi, cloudOnlyCount > 0, canRun else { return }
+        if task == nil { start() } else { needsRerun = true }
+    }
+
+    /// Wi‑Fi 감지가 끝날 때까지 잠깐(최대 3초) 기다린다.
+    private func waitForNetworkState() async {
+        var waited = 0
+        while onWiFi == nil, waited < 30 {
+            try? await Task.sleep(for: .milliseconds(100))
+            waited += 1
         }
     }
 

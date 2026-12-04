@@ -18,7 +18,7 @@ struct PeopleConsentView: View {
                         .font(.title2.bold())
                     point("iphone", "기기 안에서만 분석해요", "얼굴 이미지와 얼굴 특징값은 이 iPhone에만 저장되고, 서버나 다른 곳으로 보내지 않아요.")
                     point("person.2", "같은 사람끼리 묶어요", "사진마다 얼굴을 찾아 특징값(숫자 128개)을 만들고, 비슷한 얼굴을 한 사람으로 묶어요. 이름은 직접 붙여요.")
-                    point("battery.100.bolt", "조금씩, 충전 중에 이어서", "앱을 쓰는 동안 조금씩 하고, 남은 사진은 충전 중일 때 이어서 분석해요.")
+                    point("battery.100.bolt", "조금씩, 충전 중에 이어서", "앱을 쓰는 동안 조금씩 하고, 남은 사진은 충전 중일 때 이어서 분석해요. iCloud에만 있는 사진은 Wi‑Fi에서 분석할 크기로만 받아 봐요(인물 설정에서 끌 수 있어요).")
                     point("trash", "언제든 끄고 지울 수 있어요", "인물 설정에서 끄면 저장된 얼굴 데이터를 모두 지워요.")
                 }
                 .padding(24)
@@ -67,7 +67,7 @@ struct PeopleConsentView: View {
 struct PeopleSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(PeopleSettings.enabledKey) private var enabled = false
-    @AppStorage(PeopleSettings.iCloudOnWiFiKey) private var downloadsOnWiFi = false
+    @AppStorage(PeopleSettings.iCloudOnWiFiKey) private var downloadsOnWiFi = PeopleSettings.downloadsOnWiFiByDefault
     @ObservedObject private var indexer = PeopleIndexer.shared
     @State private var confirmOff = false
     @State private var consent = false
@@ -91,7 +91,7 @@ struct PeopleSettingsView: View {
                         if !downloadsOnWiFi, indexer.cloudOnlyCount > 0 {
                             Text("iCloud에만 있는 사진 \(indexer.cloudOnlyCount.formatted())장은 건너뛰었어요. 켜면 Wi‑Fi에 연결되어 있을 때 내려받아 분석해요.")
                         } else {
-                            Text("iCloud에만 있는 사진은 Wi‑Fi에 연결되어 있을 때만 내려받아 분석해요. 끄면 기기에 있는 사진만 분석해요.")
+                            Text("iCloud에만 있는 사진은 Wi‑Fi에 연결되어 있을 때 분석할 크기로만 받아 보고, 따로 저장하지 않아요. 처음 한 번은 충전 중 밤사이에 이어서 해요. 끄면 기기에 있는 사진만 분석해요.")
                         }
                     }
                     if let progress = indexer.progress {

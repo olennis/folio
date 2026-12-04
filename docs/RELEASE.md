@@ -27,7 +27,7 @@ App Store에 1.0을 올리기까지 남은 일. 끝낸 항목은 아래 "끝낸 
 - [ ] **인앱 결제 상품 만들기**
   - 유형: 비소모성(Non-Consumable)
   - 상품 ID: `folio.pro` (`ProStore.productID`와 같아야 한다. 한 번 쓰면 다시 쓸 수 없다)
-  - 가격: 5,900원 안팎(테스트용 `Folio.storekit`과 맞춰 둠). 이름 "Folio Pro", 설명은 `Folio.storekit`의 것.
+  - 가격: 2,000원(티어는 App Store Connect에서 2,000원에 맞는 것으로. 테스트용 `Folio.storekit`과 맞춰 둠). 이름 "Folio Pro", 설명은 `Folio.storekit`의 것.
   - 가족 공유: 켬(결제 화면이 "가족 공유로 함께 쓸 수 있어요"라고 안내한다. 끄면 문구도 고친다).
   - 심사용 스크린샷: 결제 화면(`mockup/screenshots/ui-14-paywall.png` 같은 화면을 실제 기기 크기로).
 - [ ] **첫 버전과 함께 심사 제출**: 처음 만든 인앱 결제 상품은 앱 버전 심사에 함께 붙여 낸다.

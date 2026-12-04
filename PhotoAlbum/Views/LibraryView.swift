@@ -1,7 +1,9 @@
+import Combine
 import SwiftData
 import SwiftUI
 
-/// 보관함: 앨범이 카드 더미로 쌓여 있다. 위아래로 넘기면 순서가 돌고, 앞 카드를 누르면 열린다.
+/// 보관함: 맨 위에 인물 앨범을 얼굴로, 아래에 모든 앨범이 카드 더미로 쌓여 있다.
+/// 카드 더미는 위아래로 넘기면 순서가 돌고, 앞 카드를 누르면 열린다.
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9,13 +11,12 @@ struct LibraryView: View {
     private var allAlbums: [Album]
     @Namespace private var zoom
 
-    /// 걸러 볼 종류. nil이면 전체.
-    @State private var filter: AlbumKind?
-    /// 지금 필터에 맞는 앨범. 카드 더미는 이것만 쌓는다.
-    private var albums: [Album] {
-        guard let filter else { return allAlbums }
-        return allAlbums.filter { $0.kind == filter }
-    }
+    /// 카드 더미에 쌓는 앨범(사용자가 정한 순서 그대로).
+    private var albums: [Album] { allAlbums }
+    /// 인물 앨범과 이어진 사람(앨범 ID → 사람). 인물 줄의 얼굴로 쓴다.
+    @State private var faces: [UUID: PersonSummary] = [:]
+    /// 맨 위 인물 줄. 잠긴 앨범은 뺀다.
+    private var personAlbums: [Album] { allAlbums.filter { $0.kind == .person && !$0.isLocked } }
 
     @State private var path: [Album] = []
     @State private var front = 0
@@ -34,31 +35,56 @@ struct LibraryView: View {
 
     private var store: AlbumStore { AlbumStore(context: context) }
 
+    /// 인물 앨범 줄. 이어진 사람이 있으면 그 얼굴, 없으면 앨범 표지를 동그랗게.
+    private var peopleRow: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(personAlbums, id: \.id) { album in
+                    Button { path.append(album) } label: {
+                        VStack(spacing: 5) {
+                            Group {
+                                if let person = faces[album.id] {
+                                    FaceThumbnail(assetID: person.faceAssetID, box: person.faceBox, size: 60)
+                                } else {
+                                    AlbumCover(identifier: album.coverIdentifier, pixels: 200)
+                                        .frame(width: 60, height: 60)
+                                        .clipShape(Circle())
+                                }
+                            }
+                            .zoomSource(id: album.id, in: zoom, cornerRadius: 30)
+                            Text(album.title)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                        }
+                        .frame(width: 70)
+                    }
+                    .buttonStyle(PressableStyle())
+                    .accessibilityLabel(Text("\(album.title), 인물 앨범"))
+                    .accessibilityIdentifier("library-person")
+                }
+            }
+        }
+        .contentMargins(.horizontal, 20, for: .scrollContent)
+        .scrollIndicators(.hidden)
+        .frame(height: 88)
+    }
+
+    private func loadFaces() {
+        guard PeopleSettings.isEnabled, let container = PeopleIndexer.shared.container else {
+            if !faces.isEmpty { faces = [:] }
+            return
+        }
+        let people = PeopleQuery.people(in: container, includeHidden: true, minimumPhotos: 0)
+        faces = Dictionary(people.compactMap { person in person.albumID.map { ($0, person) } }, uniquingKeysWith: { a, _ in a })
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             VStack(spacing: 8) {
                 AccessBanner()
-                if !allAlbums.isEmpty {
-                    Picker("종류", selection: $filter) {
-                        Text("전체").tag(AlbumKind?.none)
-                        ForEach([AlbumKind.person, .place]) { kind in
-                            Text(kind.label).tag(AlbumKind?.some(kind))
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 4)
-                }
-                if let filter, albums.isEmpty, !allAlbums.isEmpty {
-                    ContentUnavailableView {
-                        Label("\(filter.label) 앨범이 없습니다", systemImage: filter.symbol)
-                    } description: {
-                        Text("앨범을 길게 눌러 종류를 바꾸거나, 여기서 새 앨범을 만들면 \(filter.label) 앨범이 됩니다.")
-                    } actions: {
-                        Button("새로운 \(filter.label) 앨범") { beginCreate() }
-                            .buttonStyle(.borderedProminent)
-                    }
-                } else if albums.isEmpty {
+                if !personAlbums.isEmpty { peopleRow }
+                if albums.isEmpty {
                     ContentUnavailableView {
                         Label("앨범이 없습니다", systemImage: "rectangle.stack")
                     } description: {
@@ -100,8 +126,7 @@ struct LibraryView: View {
                 TextField("앨범 이름", text: $draftTitle)
                 Button("취소", role: .cancel) {}
                 Button("만들기") {
-                    // 종류를 걸러 보는 중이면 그 종류의 앨범으로 만든다.
-                    store.createAlbum(title: draftTitle, kind: filter)
+                    store.createAlbum(title: draftTitle)
                     withAnimation(animation(Motion.settle)) { front = 0 }
                 }
             }
@@ -128,10 +153,8 @@ struct LibraryView: View {
             }
             // 카드가 제자리에 들어가는 그 순간에만 울린다.
             .sensoryFeedback(.selection, trigger: front)
-            .onChange(of: filter) { _, _ in
-                drag = 0
-                withAnimation(animation(Motion.settle)) { front = 0 }
-            }
+            .task { loadFaces() }
+            .onReceive(PeopleIndexer.shared.$revision.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in loadFaces() }
             #if DEBUG
             .task {
                 // 캡처용 실행 옵션. 보관함으로 돌아올 때 다시 열리지 않도록 한 번만 실행한다.

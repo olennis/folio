@@ -2,104 +2,6 @@ import Photos
 import SwiftData
 import SwiftUI
 
-/// 정리 탭의 "인물". Pro는 찾은 사람을 얼굴로 보고, 무료는 잠긴 줄을 본다. 켜지 않았으면 켜는 카드를 본다.
-struct PeopleSection: View {
-    @Environment(\.modelContext) private var context
-    @ObservedObject private var pro = ProStore.shared
-    @ObservedObject private var indexer = PeopleIndexer.shared
-    @AppStorage(PeopleSettings.enabledKey) private var enabled = false
-    @State private var people: [PersonSummary] = []
-    @State private var consent = false
-    @State private var paywall: ProPaywall.Reason?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("인물")
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                if pro.isPro, enabled, let progress = indexer.progress {
-                    Text("얼굴 찾는 중 \(progress.done.formatted())/\(progress.total.formatted())")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .accessibilityIdentifier("people-progress")
-                } else if pro.isPro, enabled, !people.isEmpty {
-                    NavigationLink("모두 보기") { PeopleView() }
-                        .font(.subheadline)
-                        .accessibilityIdentifier("people-all")
-                }
-            }
-            .padding(.horizontal, 20)
-
-            if !pro.isPro {
-                Button { paywall = .people } label: {
-                    LockedRow(title: "인물별로 묶기", detail: "Folio Pro에서 같은 사람이 나온 사진을 찾아 앨범으로 묶어 드려요")
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("locked-people")
-            } else if !enabled {
-                Button { consent = true } label: {
-                    LockedRow(title: "인물 찾기 켜기", detail: "같은 사람이 나온 사진을 찾아요. 얼굴 분석은 기기 안에서만 해요", symbol: "person.crop.circle.badge.plus", badge: "켜기")
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("people-enable")
-            } else if people.isEmpty {
-                Text(indexer.progress == nil ? "아직 찾은 사람이 없어요. 사진이 늘면 다시 찾아요." : "사진을 살펴보며 사람을 찾고 있어요.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 20)
-            } else {
-                faces
-            }
-        }
-        .padding(.bottom, 16)
-        .sheet(item: $paywall) { ProPaywall(reason: $0) }
-        .sheet(isPresented: $consent) { PeopleConsentView() }
-        .task(id: "\(indexer.revision)#\(enabled)") { reload() }
-        // 다 살펴보면 인물 앨범 제안을 새로 구한다.
-        .onChange(of: indexer.progress == nil) { _, idle in
-            if idle, enabled, pro.isPro { AutoClassifyModel.shared.refresh(container: context.container) }
-        }
-    }
-
-    private var faces: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 14) {
-                ForEach(people.splitByFrequency.main.prefix(12)) { person in
-                    NavigationLink { PersonDetailView(personID: person.id) } label: {
-                        VStack(spacing: 6) {
-                            FaceThumbnail(assetID: person.faceAssetID, box: person.faceBox, size: 68)
-                            Text(person.displayName)
-                                .font(.caption)
-                                .foregroundStyle(person.name == nil ? .secondary : .primary)
-                                .lineLimit(1)
-                        }
-                        .frame(width: 76)
-                    }
-                    .buttonStyle(PressableStyle())
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(person.displayName), 사진 \(person.photoCount)장")
-                    .accessibilityIdentifier("person-chip")
-                }
-            }
-        }
-        .contentMargins(.horizontal, 20, for: .scrollContent)
-        .scrollIndicators(.hidden)
-    }
-
-    private func reload() {
-        guard enabled, let container = indexer.container else {
-            people = []
-            return
-        }
-        people = PeopleQuery.people(in: container)
-    }
-}
-
 /// 찾은 사람 전체. 얼굴 격자에 이름과 사진 수를 붙인다.
 struct PeopleView: View {
     @ObservedObject private var indexer = PeopleIndexer.shared
@@ -356,7 +258,7 @@ struct PersonDetailView: View {
         }
         .sheet(item: $merging, onDismiss: reload) { MergePeopleSheet(source: $0) }
         .sheet(isPresented: $addingToAlbums) {
-            AddToAlbumsSheet(assetIDs: person?.assetIDs ?? []) { count in
+            AddToAlbumsSheet(assetIDs: person?.assetIDs ?? [], linkPerson: personID) { count in
                 if count > 0 { notice = "사진 \(person?.photoCount ?? 0)장을 앨범 \(count)개에 넣었어요" }
             }
         }
@@ -466,6 +368,8 @@ struct PersonDetailView: View {
         let album = existing ?? store.createAlbum(title: name, kind: .person)
         let dates = PhotoLibrary.creationDates(for: person.assetIDs)
         let added = store.add(person.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album)
+        let albumID = album.id, personID = person.id
+        Task { await indexer.link(personID, toAlbum: albumID) }
         Task { await PhotoMetadata.refresh(context: albums) }
         notice = existing == nil ? "‘\(name)’ 앨범을 만들었어요" : "‘\(name)’ 앨범에 사진 \(added.count)장을 채웠어요"
     }
@@ -517,6 +421,8 @@ struct MergePeopleSheet: View {
         let assetIDs: [String]
         /// 합친 사람들 이름과 같은 인물 앨범(미리 골라 둔다).
         let albums: Set<UUID>
+        /// 합쳐서 남은 사람. 고른 인물 앨범과 잇는다.
+        let person: UUID
     }
 
     init(source: PersonSummary) {
@@ -577,7 +483,7 @@ struct MergePeopleSheet: View {
                 Text("사진이 한 사람으로 모여요. 이 사람은 확인한 사람으로 고정돼요.")
             }
             .navigationDestination(item: $merged) { photos in
-                AddToAlbumsForm(assetIDs: photos.assetIDs, preselected: photos.albums,
+                AddToAlbumsForm(assetIDs: photos.assetIDs, preselected: photos.albums, linkPerson: photos.person,
                                 title: "앨범에도 넣을까요?", cancelTitle: "건너뛰기") { _ in dismiss() }
             }
         }
@@ -603,7 +509,7 @@ struct MergePeopleSheet: View {
         else { dismiss(); return }
         let names = Set((sources + [target]).compactMap(\.name))
         let matching = ((try? albums.fetch(FetchDescriptor<Album>())) ?? []).filter { $0.kind == .person && names.contains($0.title) }
-        merged = MergedPhotos(assetIDs: person.assetIDs, albums: Set(matching.map(\.id)))
+        merged = MergedPhotos(assetIDs: person.assetIDs, albums: Set(matching.map(\.id)), person: person.id)
     }
 
     private var question: String {

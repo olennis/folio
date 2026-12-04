@@ -20,7 +20,7 @@ struct AutoClassifySection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("자동 분류")
+                    Text("인물")
                         .font(.title3.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
@@ -45,7 +45,7 @@ struct AutoClassifySection: View {
             if !pro.isPro {
                 Button { paywall = .autoClassify } label: {
                     LockedRow(
-                        title: items.isEmpty ? "앨범 자동으로 묶기" : "자동으로 묶을 앨범 \(items.count)개",
+                        title: items.isEmpty ? "인물 앨범 자동으로 묶기" : "인물 앨범 제안 \(items.count)개",
                         detail: "Folio Pro에서 같은 사람이 나온 사진을 인물 앨범으로 묶어 드려요"
                     )
                 }
@@ -69,7 +69,7 @@ struct AutoClassifySection: View {
             if case .samePerson = item.source {
                 SamePersonSheet(suggestion: item)
             } else {
-                AutoSuggestionSheet(suggestion: item)
+                AutoSuggestionSheet(suggestion: item, face: faces(for: item).first)
             }
         }
         .sheet(item: $paywall) { ProPaywall(reason: $0) }
@@ -149,7 +149,7 @@ private struct SuggestionCard: View {
                         .environment(\.colorScheme, .dark)
                         .padding(8)
                 }
-            Text(suggestion.title)
+            Text(suggestion.title.isEmpty ? "누구예요?" : suggestion.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
@@ -191,16 +191,22 @@ struct AutoSuggestionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var model = AutoClassifyModel.shared
     let suggestion: AutoSuggestion
+    /// 새 인물 앨범이면 그 사람의 얼굴.
+    let face: PersonSummary?
 
     @State private var selected: Set<String>
     @State private var title: String
     @State private var applied = 0
+    @FocusState private var naming: Bool
 
-    init(suggestion: AutoSuggestion) {
+    init(suggestion: AutoSuggestion, face: PersonSummary? = nil) {
         self.suggestion = suggestion
+        self.face = face
         _selected = State(initialValue: Set(suggestion.assetIDs))
         _title = State(initialValue: suggestion.title)
     }
+
+    private var name: String { title.trimmingCharacters(in: .whitespaces) }
 
     private var isNew: Bool { suggestion.targetAlbumID == nil }
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
@@ -210,10 +216,20 @@ struct AutoSuggestionSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     if isNew {
-                        TextField("앨범 이름", text: $title)
-                            .font(.title2.bold())
-                            .submitLabel(.done)
-                            .accessibilityIdentifier("auto-title")
+                        HStack(spacing: 14) {
+                            FaceThumbnail(assetID: face?.faceAssetID, box: face?.faceBox, size: 64)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("누구예요?")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                TextField("이름 (예: 하온)", text: $title)
+                                    .font(.title2.bold())
+                                    .focused($naming)
+                                    .submitLabel(.done)
+                                    .accessibilityIdentifier("auto-title")
+                            }
+                        }
+                        .padding(.bottom, 6)
                     } else {
                         Text(title).font(.title2.bold())
                     }
@@ -234,8 +250,10 @@ struct AutoSuggestionSheet: View {
                     }
                 }
             }
-            .navigationTitle("자동 분류")
+            .navigationTitle(isNew ? "인물 앨범 만들기" : "새 사진 채우기")
             .navigationBarTitleDisplayMode(.inline)
+            // 이름 없는 사람이면 바로 이름을 적게 한다.
+            .onAppear { if isNew, name.isEmpty { naming = true } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("취소") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -258,7 +276,7 @@ struct AutoSuggestionSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .disabled(selected.isEmpty || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(selected.isEmpty || name.isEmpty)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
                 .background(Color(.systemBackground))
@@ -269,7 +287,10 @@ struct AutoSuggestionSheet: View {
     }
 
     private var actionTitle: String {
-        isNew ? "앨범 만들기 · \(selected.count.formatted())장" : "‘\(title)’에 \(selected.count.formatted())장 넣기"
+        if isNew {
+            return name.isEmpty ? "이름을 적어 주세요" : "‘\(name)’ 앨범 만들기 · \(selected.count.formatted())장"
+        }
+        return "‘\(title)’에 \(selected.count.formatted())장 넣기"
     }
 
     private func cell(_ id: String, isOn: Bool) -> some View {
@@ -296,7 +317,8 @@ struct AutoSuggestionSheet: View {
 
     private func apply() {
         let ids = suggestion.assetIDs.filter(selected.contains)
-        model.apply(suggestion, title: title, assetIDs: ids, context: context)
+        let (suggestion, name, context) = (suggestion, name, context)
+        Task { await model.apply(suggestion, title: name, assetIDs: ids, context: context) }
         applied += 1
         dismiss()
     }

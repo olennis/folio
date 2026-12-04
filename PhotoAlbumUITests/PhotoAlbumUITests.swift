@@ -620,7 +620,7 @@ final class PhotoAlbumUITests: XCTestCase {
         app.tabBars.firstMatch.buttons["정리"].tap()
         // 새 앨범을 만드는 제안을 고른다(이미 있는 예시 앨범을 바꾸지 않도록).
         let card = app.buttons.matching(identifier: "auto-suggestion")
-            .matching(NSPredicate(format: "label CONTAINS %@", "새 앨범")).firstMatch
+            .matching(NSPredicate(format: "label CONTAINS %@", "누구예요?")).firstMatch
         let appeared = card.waitForExistence(timeout: 15)
         if !appeared {
             shot("fail-auto")
@@ -633,12 +633,14 @@ final class PhotoAlbumUITests: XCTestCase {
         shot("19-auto-classify")
         card.tap()
 
+        // 이름 칸에 바로 적을 수 있다. 이름을 적기 전에는 만들 수 없다.
         let title = app.textFields["auto-title"]
         XCTAssertTrue(title.waitForExistence(timeout: 5))
-        let name = (title.value as? String) ?? ""
-        XCTAssertFalse(name.isEmpty)
         let apply = app.buttons["auto-apply"]
-        XCTAssertTrue(apply.label.hasPrefix("앨범 만들기"), apply.label)
+        XCTAssertFalse(apply.isEnabled, "이름을 적기 전에는 앨범을 만들 수 없다")
+        let name = "하온"
+        title.typeText(name)
+        XCTAssertTrue(apply.label.contains("‘하온’ 앨범 만들기"), apply.label)
         shot("20-auto-review")
         apply.tap()
 

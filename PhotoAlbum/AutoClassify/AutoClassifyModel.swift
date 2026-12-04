@@ -85,8 +85,9 @@ final class AutoClassifyModel: ObservableObject {
     }
 
     /// 제안을 앨범에 반영한다. 새 앨범이면 만들고, 있는 앨범이면 채운다. 만든·채운 앨범을 돌려준다.
+    /// 새 인물 앨범이면 그 이름을 사람 이름으로 삼고 사람과 앨범을 잇는다(끝날 때까지 기다린다).
     @discardableResult
-    func apply(_ suggestion: AutoSuggestion, title: String, assetIDs: [String], context: ModelContext) -> Album? {
+    func apply(_ suggestion: AutoSuggestion, title: String, assetIDs: [String], context: ModelContext) async -> Album? {
         let store = AlbumStore(context: context)
         let album: Album
         if let id = suggestion.targetAlbumID,
@@ -103,11 +104,9 @@ final class AutoClassifyModel: ObservableObject {
             let isNew = suggestion.targetAlbumID == nil
             // 고르지 않은 사진은 넘긴 것으로 기억한다.
             if !isNew { rememberSkipped(Set(suggestion.assetIDs).subtracting(assetIDs), for: id) }
-            Task {
-                // 인물 앨범 이름은 그 사람의 이름이 된다. 앨범과 이어 두면 앨범 이름을 바꿔도 새 사진을 채운다.
-                if isNew { await PeopleIndexer.shared.rename(id, to: title) }
-                await PeopleIndexer.shared.link(id, toAlbum: albumID)
-            }
+            // 인물 앨범 이름은 그 사람의 이름이 된다. 앨범과 이어 두면 앨범 이름을 바꿔도 새 사진을 채운다.
+            if isNew { await PeopleIndexer.shared.rename(id, to: title) }
+            await PeopleIndexer.shared.link(id, toAlbum: albumID)
         }
         Task { await PhotoMetadata.refresh(context: context) }
         return album
@@ -219,7 +218,8 @@ extension AutoSuggestion {
         let count = "사진 \(assetIDs.count.formatted())장"
         switch source {
         case .person:
-            return targetAlbumID == nil ? "새 앨범 · \(count)" : "‘\(title)’에 빠진 \(count)"
+            if targetAlbumID != nil { return "‘\(title)’에 빠진 \(count)" }
+            return title.isEmpty ? "이름을 붙이면 인물 앨범이 생겨요 · \(count)" : "새 앨범 · \(count)"
         case .samePerson:
             return "‘\(title)’과 같은 사람인가요? · \(count)"
         }

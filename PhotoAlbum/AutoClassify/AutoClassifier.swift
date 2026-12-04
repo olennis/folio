@@ -56,6 +56,11 @@ struct AutoSuggestion: Identifiable, Sendable, Equatable {
     /// 채울 앨범. nil이면 새로 만든다.
     let targetAlbumID: UUID?
 
+    /// 앨범이 없는 사람의 새 인물 앨범 제안. 이름이 없으면(`title`이 비었으면) "누구예요?"로 묻는다.
+    var asksWho: Bool {
+        if case .person = source, targetAlbumID == nil { true } else { false }
+    }
+
     var symbol: String {
         switch source {
         case .person: "person.crop.circle"
@@ -148,7 +153,8 @@ enum AutoClassifier {
                 // 채우기는 사진 단위로 넘기므로 사람 단위로 숨기는 새 앨범 제안과 ID를 나눈다.
                 id: target == nil ? "person-\(person.id.uuidString)" : "person-fill-\(person.id.uuidString)",
                 source: .person(person.id),
-                title: target?.title ?? person.name ?? "이름 없는 인물",
+                // 이름 없는 사람은 비워 두고 화면에서 "누구예요?"로 묻는다.
+                title: target?.title ?? person.name ?? "",
                 assetIDs: missing,
                 targetAlbumID: target?.id
             )

@@ -9,8 +9,10 @@ final class PhotoAlbumUITests: XCTestCase {
         continueAfterFailure = false
         // 실기기용으로 기억해 둔 Pro 강제 값이 테스트 사이에 남지 않게 지우고 시작한다.
         app.launchArguments = ["-seedDemo", "-forcePro", "CLEAR"]
+        // 사진 권한을 시뮬레이터에 남은 값(허용 안 함·추가만 허용)에 맡기지 않는다. 매번 처음부터 묻게 하고 전체 접근을 준다.
+        app.resetAuthorizationStatus(for: .photos)
         app.launch()
-        allowPhotosIfAsked()
+        allowFullPhotoAccess()
         // 앱은 홈에서 시작한다. 대부분의 테스트는 보관함에서 출발한다.
         let library = app.tabBars.firstMatch.buttons["보관함"]
         XCTAssertTrue(library.waitForExistence(timeout: 15))
@@ -25,15 +27,16 @@ final class PhotoAlbumUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "제주 가족여행")).firstMatch
     }
 
-    private func allowPhotosIfAsked() {
+    private func allowFullPhotoAccess() {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for title in ["전체 접근 허용", "Allow Full Access"] {
-            let button = springboard.buttons[title]
-            if button.waitForExistence(timeout: 2) {
-                button.tap()
-                return
-            }
-        }
+        let allow = springboard.buttons.matching(NSPredicate(format: "label IN %@", ["전체 접근 허용", "Allow Full Access"])).firstMatch
+        XCTAssertTrue(allow.waitForExistence(timeout: 10), "사진 권한을 묻는 창이 떠야 한다")
+        // 창이 올라오는 도중에 누르면 아래 "허용 안 함"이 눌려 권한이 거부로 남는다. 다 올라온 뒤 누른다.
+        let ready = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: allow)
+        wait(for: [ready], timeout: 5)
+        sleep(1)
+        allow.tap()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 5), "권한 창이 닫혀야 한다")
     }
 
     private func shot(_ name: String) {
@@ -488,8 +491,8 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertEqual(cells.count, 2)
         shot("25-people-list")
 
-        // 사진이 많은 사람(6장)을 열어 이름을 붙인다.
-        cells.element(boundBy: 0).tap()
+        // 사진이 많은 사람(6장)을 열어 이름을 붙인다. 순서는 이름(예시 인물 앨범과 이어지며 붙음)에 따라 바뀌므로 사진 수로 찾는다.
+        cells.matching(NSPredicate(format: "label CONTAINS %@", "사진 6장")).firstMatch.tap()
         let photos = app.buttons.matching(identifier: "person-photo")
         XCTAssertTrue(photos.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(photos.count, 6)
@@ -497,7 +500,9 @@ final class PhotoAlbumUITests: XCTestCase {
         app.buttons["이름 지정"].tap()
         let field = app.alerts.textFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        field.typeText("서윤")
+        // 예시 인물 앨범과 이어지며 앨범 이름이 먼저 붙어 있을 수 있다. 지우고 새로 적는다.
+        let current = (field.value as? String) ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: current.count) + "서윤")
         app.alerts.buttons["저장"].tap()
         XCTAssertTrue(app.navigationBars["서윤"].waitForExistence(timeout: 5), "이름이 붙는다")
 
@@ -529,7 +534,8 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(targets.firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(targets.count, 2, "고른 두 사람 가운데 남길 사람을 고른다")
         XCTAssertTrue(targets.firstMatch.label.contains("서윤"), "이름 있는 사람이 맨 위(추천)")
-        targets.firstMatch.tap()
+        // 다른 사람도 예시 인물 앨범("서윤이 성장 앨범")과 이어져 이름이 있을 수 있다. 직접 이름 붙인 서윤을 남긴다.
+        targets.matching(NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", "서윤", "성장 앨범")).firstMatch.tap()
         app.buttons["합치기"].tap()
         // 합친 뒤 같은 시트에서 기존 앨범에도 넣을지 묻는다.
         XCTAssertTrue(app.navigationBars["앨범에도 넣을까요?"].waitForExistence(timeout: 5), "합친 뒤 앨범 고르기로 넘어간다")

@@ -226,6 +226,7 @@ struct PersonDetailView: View {
     @State private var merging: PersonSummary?
     @State private var addingToAlbums = false
     @State private var notice: String?
+    @State private var paywall: ProPaywall.Reason?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
@@ -262,6 +263,7 @@ struct PersonDetailView: View {
                 if count > 0 { notice = "사진 \(person?.photoCount ?? 0)장을 앨범 \(count)개에 넣었어요" }
             }
         }
+        .sheet(item: $paywall) { ProPaywall(reason: $0) }
         .modifier(RenamePersonAlert(person: $renaming))
         .modifier(RenamePersonAlert(person: Binding(get: { naming ? person : nil }, set: { if $0 == nil { naming = false } }),
                                     then: { name in makeAlbum(named: name) }))
@@ -329,9 +331,13 @@ struct PersonDetailView: View {
             if let person, !selecting {
                 Menu {
                     Button("앨범으로 만들기", systemImage: "rectangle.stack.badge.plus") {
+                        guard indexer.canLink(person.id) else { paywall = .morePeople; return }
                         if let name = person.name { makeAlbum(named: name) } else { naming = true }
                     }
-                    Button("기존 앨범에 넣기", systemImage: "rectangle.stack") { addingToAlbums = true }
+                    Button("기존 앨범에 넣기", systemImage: "rectangle.stack") {
+                        guard indexer.canLink(person.id) else { paywall = .morePeople; return }
+                        addingToAlbums = true
+                    }
                     Button("이름 지정", systemImage: "pencil") { renaming = person }
                     Button("다른 사람과 합치기", systemImage: "person.2") { merging = person }
                     Button(person.isHidden ? "숨김 해제" : "숨기기", systemImage: person.isHidden ? "eye" : "eye.slash") {

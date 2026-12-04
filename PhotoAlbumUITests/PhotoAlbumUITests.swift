@@ -457,17 +457,9 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["정리"].waitForExistence(timeout: 10))
     }
 
-    func testFreeUserSeesLockedPeopleAndPaywall() {
-        relaunch(["-forcePro", "NO"])
-        openOrganize()
-        let locked = app.buttons["locked-auto"]
-        XCTAssertTrue(locked.waitForExistence(timeout: 10), "무료는 자동 분류(인물 포함)가 잠겨 있다")
-        locked.tap()
-        XCTAssertTrue(app.staticTexts["paywall-headline"].waitForExistence(timeout: 5))
-    }
-
-    func testProUserTurnsOnPeopleAfterConsent() {
-        relaunch(["-forcePro", "YES", "-peopleReset", "YES"])
+    /// 인물 찾기는 무료로도 켠다.
+    func testFreeUserTurnsOnPeopleAfterConsent() {
+        relaunch(["-forcePro", "NO", "-peopleReset", "YES"])
         openOrganize()
         let enable = app.buttons["people-enable"]
         XCTAssertTrue(enable.waitForExistence(timeout: 10), "켜기 전에는 켜는 카드가 보인다")
@@ -650,16 +642,18 @@ final class PhotoAlbumUITests: XCTestCase {
         deleteAlbums([name])
     }
 
-    func testFreeUserSeesLockedAutoClassify() {
-        relaunch(["-forcePro", "NO", "-autoMinimum", "1"])
+    /// 무료는 인물 앨범을 한 사람까지. 예시 인물 하나가 예시 인물 앨범과 이어지면, 다른 사람의 앨범을 만들려 할 때 결제 화면을 띄운다.
+    func testFreeUserGetsOnePersonAlbumThenPaywall() {
+        relaunch(["-forcePro", "NO", "-autoMinimum", "1", "-peopleDemo", "YES", "-people.enabled", "YES"])
         app.tabBars.firstMatch.buttons["정리"].tap()
-        let locked = app.buttons["locked-auto"]
-        XCTAssertTrue(locked.waitForExistence(timeout: 15), "무료 사용자는 잠긴 자동 분류 줄을 본다")
-        XCTAssertFalse(app.buttons["auto-suggestion"].exists)
-        locked.tap()
+        let ask = app.buttons.matching(identifier: "auto-suggestion")
+            .matching(NSPredicate(format: "label CONTAINS %@", "누구예요?")).firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 15), "무료도 인물 제안을 본다")
+        XCTAssertTrue(app.buttons["people-all"].exists, "무료도 인물 화면을 연다")
+        ask.tap()
         let headline = app.staticTexts["paywall-headline"]
-        XCTAssertTrue(headline.waitForExistence(timeout: 5))
-        XCTAssertTrue(headline.label.contains("인물 앨범"), headline.label)
+        XCTAssertTrue(headline.waitForExistence(timeout: 5), "두 번째 사람의 앨범은 Pro")
+        XCTAssertTrue(headline.label.contains("1명까지"), headline.label)
         app.buttons["닫기"].tap()
     }
 

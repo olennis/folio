@@ -4,7 +4,7 @@ import SwiftUI
 /// Folio Pro 결제 화면. 어디서 열렸는지에 따라 첫 문장만 바뀐다.
 struct ProPaywall: View {
     enum Reason: String, Identifiable {
-        case albumLimit, suggestions, memories, autoClassify, secretAlbum, upgrade
+        case albumLimit, suggestions, memories, morePeople, secretAlbum, upgrade
         var id: String { rawValue }
 
         var headline: String {
@@ -15,12 +15,12 @@ struct ProPaywall: View {
                 "사진을 넣을 때 날짜와 장소가 맞는 앨범을 골라 드려요."
             case .memories:
                 "몇 년 전 오늘 찍은 사진이 든 앨범을 홈에 꺼내 드려요."
-            case .autoClassify:
-                "같은 사람이 나온 사진을 찾아 인물 앨범으로 묶고, 새 사진도 이어서 채워 드려요. 얼굴 분석은 기기 안에서만 해요."
+            case .morePeople:
+                "무료로는 인물 앨범을 \(ProStore.freePersonLimit)명까지 만들 수 있어요. Pro로 소중한 사람 모두의 앨범을 만들고 새 사진도 채우세요."
             case .secretAlbum:
                 "고른 앨범을 잠가 두고 Face ID로만 열 수 있어요."
             case .upgrade:
-                "앨범을 제한 없이 만들고, 앨범 추천과 지난 오늘을 받아 보세요."
+                "소중한 사람 모두의 인물 앨범과 앨범을 제한 없이 만들고, 지난 오늘을 받아 보세요."
             }
         }
     }
@@ -78,11 +78,10 @@ struct ProPaywall: View {
 
     private var features: some View {
         VStack(alignment: .leading, spacing: 18) {
-            row("rectangle.stack.badge.plus", "앨범 무제한", "연도, 인물, 여행마다 앨범을 원하는 만큼 만드세요.")
-            row("wand.and.stars", "자동 분류", "연도, 여행, 반려동물·음식·바다·산 사진을 알아서 묶어 드려요. 분석은 기기 안에서만 해요.")
+            row("person.2.fill", "소중한 사람 모두의 앨범", "무료로는 \(ProStore.freePersonLimit)명까지, Pro는 사람 수 제한 없이 인물 앨범을 만들고 새 사진을 채워 드려요. 얼굴 분석은 기기 안에서만 해요.")
+            row("rectangle.stack.badge.plus", "앨범 무제한", "인물·여행 앨범을 원하는 만큼 만드세요.")
+            row("clock.arrow.circlepath", "지난 오늘", "몇 년 전 오늘의 앨범을 홈에 꺼내 드려요.")
             row("sparkles", "앨범 추천", "사진을 넣을 때 날짜와 장소가 맞는 앨범을 먼저 보여 드려요.")
-            row("clock.arrow.circlepath", "지난 오늘과 자주 보는 인물", "몇 년 전 오늘의 앨범과 자주 여는 인물 앨범을 홈에 꺼내 드려요.")
-            row("person.2.fill", "인물별 앨범", "사진 속 얼굴로 같은 사람을 찾아 앨범으로 묶어 드려요. 얼굴 분석은 기기 안에서만 해요.")
             row("lock.fill", "비밀 앨범", "고른 앨범을 잠가 두고 Face ID로만 열어요. 잠긴 앨범은 홈과 추천에 나오지 않아요.")
             row("checkmark.seal", "한 번 결제", "구독이 아니에요. 가족 공유로 가족과 함께 쓸 수 있어요.")
         }

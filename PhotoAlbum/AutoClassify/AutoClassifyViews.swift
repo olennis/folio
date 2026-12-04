@@ -24,7 +24,7 @@ struct AutoClassifySection: View {
                         .font(.title3.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if pro.isPro, peopleEnabled, !faces.isEmpty {
+                    if peopleEnabled, !faces.isEmpty {
                         NavigationLink { PeopleView() } label: {
                             Label("인물", systemImage: "person.2")
                         }
@@ -32,7 +32,7 @@ struct AutoClassifySection: View {
                         .accessibilityIdentifier("people-all")
                     }
                 }
-                if pro.isPro, let progress = progressText {
+                if let progress = progressText {
                     Text(progress)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
@@ -42,17 +42,7 @@ struct AutoClassifySection: View {
             }
             .padding(.horizontal, 20)
 
-            if !pro.isPro {
-                Button { paywall = .autoClassify } label: {
-                    LockedRow(
-                        title: items.isEmpty ? "인물 앨범 자동으로 묶기" : "인물 앨범 제안 \(items.count)개",
-                        detail: "Folio Pro에서 같은 사람이 나온 사진을 인물 앨범으로 묶어 드려요"
-                    )
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .accessibilityIdentifier("locked-auto")
-            } else {
+            Group {
                 if !peopleEnabled {
                     Button { consent = true } label: {
                         LockedRow(title: "인물 찾기 켜기", detail: "같은 사람이 나온 사진을 인물 앨범으로 묶어 드려요. 얼굴 분석은 기기 안에서만 해요", symbol: "person.crop.circle.badge.plus", badge: "켜기")
@@ -94,8 +84,17 @@ struct AutoClassifySection: View {
         }
     }
 
+    /// 새 인물 앨범은 무료 한도(한 사람) 안에서만 만든다. 넘으면 결제 화면을 띄운다.
+    private func open(_ item: AutoSuggestion) {
+        if item.asksWho, case .person(let id) = item.source, !PeopleIndexer.shared.canLink(id) {
+            paywall = .morePeople
+        } else {
+            reviewing = item
+        }
+    }
+
     private func refreshPeopleSuggestions() {
-        if peopleEnabled, pro.isPro { model.refresh(container: context.container) }
+        if peopleEnabled { model.refresh(container: context.container) }
     }
 
     /// 얼굴 찾기 진행.
@@ -117,7 +116,7 @@ struct AutoClassifySection: View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
                 ForEach(items) { item in
-                    Button { reviewing = item } label: { SuggestionCard(suggestion: item, faces: faces(for: item)) }
+                    Button { open(item) } label: { SuggestionCard(suggestion: item, faces: faces(for: item)) }
                         .buttonStyle(PressableStyle())
                         .accessibilityIdentifier("auto-suggestion")
                 }

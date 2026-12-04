@@ -193,7 +193,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
     }
 
     private var canRun: Bool {
-        guard PeopleSettings.isEnabled, ProStore.shared.isPro else { return false }
+        guard PeopleSettings.isEnabled else { return false }
         let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         return status == .authorized || status == .limited
     }
@@ -333,7 +333,21 @@ final class PeopleIndexer: NSObject, ObservableObject {
     }
     func exclude(faces: Set<UUID>, from person: UUID) async { await store?.exclude(faceIDs: faces, from: person); revision += 1 }
     func setHidden(_ id: UUID, _ hidden: Bool) async { await store?.setHidden(id, hidden); revision += 1 }
-    func link(_ id: UUID, toAlbum albumID: UUID) async { await store?.link(id, toAlbum: albumID); revision += 1 }
+    /// 사람을 인물 앨범과 잇는다. 무료 한도(`ProStore.freePersonLimit`)를 넘으면 잇지 않고 false.
+    @discardableResult
+    func link(_ id: UUID, toAlbum albumID: UUID) async -> Bool {
+        guard canLink(id) else { return false }
+        await store?.link(id, toAlbum: albumID)
+        revision += 1
+        return true
+    }
+
+    /// 이 사람을 인물 앨범과 새로 이을 수 있는지(무료는 한 사람까지). 이미 이어진 사람은 언제나 된다.
+    func canLink(_ id: UUID) -> Bool {
+        guard let container else { return false }
+        let linked = (try? ModelContext(container).fetch(FetchDescriptor<Person>(predicate: #Predicate { $0.albumID != nil }))) ?? []
+        return ProStore.shared.canLinkPerson(alreadyLinked: linked.contains { $0.id == id }, linkedCount: linked.count)
+    }
     func reject(_ source: UUID, notSameAs target: UUID) async { await store?.reject(source, notSameAs: target); revision += 1 }
 
     // MARK: 분석
@@ -408,7 +422,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
 
     /// 남은 사진이 있으면 충전 중일 때 이어서 하도록 맡긴다.
     func scheduleBackgroundTask() {
-        guard PeopleSettings.isEnabled, ProStore.shared.isPro else { return }
+        guard PeopleSettings.isEnabled else { return }
         let request = BGProcessingTaskRequest(identifier: Self.backgroundTaskID)
         request.requiresExternalPower = true
         request.requiresNetworkConnectivity = false

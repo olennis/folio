@@ -48,6 +48,8 @@ struct PhotoAlbumApp: App {
         // 단위 테스트가 앱을 호스트로 띄울 때는 권한을 묻지 않는다.
         guard NSClassFromString("XCTestCase") == nil else { return }
         ProStore.shared.start()
+        // 처음 켠 사람은 안내를 본 뒤에 사진 권한을 묻는다(안내의 "시작하기"가 묻는다).
+        if Onboarding.isNeeded { await Onboarding.shared.waitUntilDone() }
         await PhotoAccess.shared.requestIfNeeded()
         #if DEBUG
         DemoSeed.runIfRequested(context: container.mainContext)

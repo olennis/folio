@@ -12,6 +12,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = AppTab.home
     @State private var resuming: ResumeTarget?
+    @State private var onboarding = Onboarding.isNeeded
+    @ObservedObject private var access = PhotoAccess.shared
 
     /// 미니 바가 돌아갈 자리. 앨범이 지워졌거나 사진이 빠졌으면 없다.
     private var target: ResumeTarget? {
@@ -26,7 +28,10 @@ struct RootView: View {
 
     var body: some View {
         tabs
+            // 처음 켤 때 안내 뒤에 사진 권한을 받으면, 권한 전에 비어 있던 표지·사진을 다시 그린다.
+            .id(access.status)
             .fullScreenCover(item: $resuming) { ViewerHost(album: $0.album, startID: $0.linkID) }
+            .fullScreenCover(isPresented: $onboarding) { OnboardingView() }
             // 앱을 떠나면 열어 둔 비밀 앨범을 모두 다시 잠근다.
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background {

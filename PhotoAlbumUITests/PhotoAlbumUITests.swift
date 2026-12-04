@@ -473,6 +473,19 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertFalse(app.buttons["people-enable"].exists, "안내에서 시작하면 인물 찾기가 켜져 있다")
     }
 
+    /// 홈 맨 위 "내 사람들": 인물 앨범과 이어진 사람의 얼굴을 누르면 그 사람의 앨범이 열린다.
+    func testHomeShowsMyPeopleAndOpensTheirAlbum() {
+        relaunch(["-forcePro", "NO", "-peopleDemo", "YES", "-people.enabled", "YES"])
+        app.tabBars.firstMatch.buttons["홈"].tap()
+        // 예시 인물 하나가 예시 인물 앨범("서윤이 성장 앨범")과 사진이 겹쳐 저절로 이어진다.
+        let person = app.buttons.matching(identifier: "home-person").firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 20), "이어진 사람이 홈 맨 위에 보인다")
+        XCTAssertTrue(person.label.contains("서윤이 성장 앨범"), person.label)
+        shot("31-home-people")
+        person.tap()
+        XCTAssertTrue(app.navigationBars["서윤이 성장 앨범"].waitForExistence(timeout: 5), "그 사람의 앨범이 열린다")
+    }
+
     /// 인물 찾기는 무료로도 켠다.
     func testFreeUserTurnsOnPeopleAfterConsent() {
         relaunch(["-forcePro", "NO", "-peopleReset", "YES"])

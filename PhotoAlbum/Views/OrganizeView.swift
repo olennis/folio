@@ -331,12 +331,10 @@ struct OrganizeView: View {
         if selected.contains(id) { selected.remove(id) } else { selected.insert(id) }
     }
 
-    /// 자동 분류 제안을 다시 구한다. Pro면 장면 분석도 이어 간다.
+    /// 자동 분류 제안을 다시 구한다.
     private func refreshAuto() {
         guard access.status == .authorized || access.status == .limited else { return }
-        let model = AutoClassifyModel.shared
-        model.refresh(container: context.container)
-        if pro.isPro { model.startSceneAnalysis(container: context.container) }
+        AutoClassifyModel.shared.refresh(container: context.container)
     }
 
     /// 사진마다 든 앨범 이름. 보관함 순서대로 놓되 연도 앨범은 맨 뒤로 보낸다.

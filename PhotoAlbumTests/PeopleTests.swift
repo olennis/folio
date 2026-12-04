@@ -398,7 +398,7 @@ final class PeopleTests: XCTestCase {
 /// 자동 분류의 인물 앨범 제안.
 final class PersonSuggestionTests: XCTestCase {
     private func photos(_ n: Int) -> [LibraryPhoto] {
-        (0..<n).map { LibraryPhoto(id: "p\($0)", takenAt: Date(timeIntervalSince1970: Double(1_700_000_000 - $0 * 3600)), latitude: nil, longitude: nil) }
+        (0..<n).map { LibraryPhoto(id: "p\($0)", takenAt: Date(timeIntervalSince1970: Double(1_700_000_000 - $0 * 3600))) }
     }
 
     func testPersonWithEnoughPhotosIsSuggestedAsNewPersonAlbumInTakenOrder() {
@@ -406,7 +406,6 @@ final class PersonSuggestionTests: XCTestCase {
         let person = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ids)
         let found = AutoClassifier.people([person], photos: photos(12), albums: [], thresholds: .init())
         XCTAssertEqual(found.count, 1)
-        XCTAssertEqual(found[0].newKind, .person)
         XCTAssertEqual(found[0].title, "이름 없는 인물")
         XCTAssertEqual(found[0].assetIDs.first, "p11", "찍은 순서(오래된 사진부터)")
         XCTAssertNil(found[0].targetAlbumID)

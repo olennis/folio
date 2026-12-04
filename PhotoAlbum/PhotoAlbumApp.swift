@@ -56,6 +56,9 @@ struct PhotoAlbumApp: App {
         await PhotoMetadata.refresh(context: container.mainContext)
         // 인물: 켜 둔 Pro 사용자면 남은 사진을 이어서 본다.
         PeopleIndexer.shared.prepare()
+        // 장면 자동 분류를 뺐다(1.0.15). 그 전에 남긴 분석 기록을 지운다.
+        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("scene-index.json"))
     }
 }
 

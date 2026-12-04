@@ -609,7 +609,8 @@ final class PhotoAlbumUITests: XCTestCase {
     // MARK: 자동 분류
 
     func testProAutoClassifySuggestionCreatesAlbum() {
-        relaunch(["-forcePro", "YES", "-autoMinimum", "1"])
+        // 시뮬레이터는 얼굴을 찾지 못하므로 예시 사람으로 인물 앨범 제안을 만든다.
+        relaunch(["-forcePro", "YES", "-autoMinimum", "1", "-peopleDemo", "YES", "-people.enabled", "YES"])
         app.tabBars.firstMatch.buttons["정리"].tap()
         // 새 앨범을 만드는 제안을 고른다(이미 있는 예시 앨범을 바꾸지 않도록).
         let card = app.buttons.matching(identifier: "auto-suggestion")
@@ -650,7 +651,7 @@ final class PhotoAlbumUITests: XCTestCase {
         locked.tap()
         let headline = app.staticTexts["paywall-headline"]
         XCTAssertTrue(headline.waitForExistence(timeout: 5))
-        XCTAssertTrue(headline.label.contains("여행·장면·인물"), headline.label)
+        XCTAssertTrue(headline.label.contains("인물 앨범"), headline.label)
         app.buttons["닫기"].tap()
     }
 

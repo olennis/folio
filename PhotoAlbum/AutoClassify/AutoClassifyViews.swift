@@ -46,7 +46,7 @@ struct AutoClassifySection: View {
                 Button { paywall = .autoClassify } label: {
                     LockedRow(
                         title: items.isEmpty ? "앨범 자동으로 묶기" : "자동으로 묶을 앨범 \(items.count)개",
-                        detail: "Folio Pro에서 여행·장면·인물별로 묶어 드려요"
+                        detail: "Folio Pro에서 같은 사람이 나온 사진을 인물 앨범으로 묶어 드려요"
                     )
                 }
                 .buttonStyle(.plain)
@@ -75,9 +75,13 @@ struct AutoClassifySection: View {
         .sheet(item: $paywall) { ProPaywall(reason: $0) }
         .sheet(isPresented: $consent) { PeopleConsentView() }
         .task(id: "\(indexer.revision)#\(peopleEnabled)") { reloadPeople() }
-        // 얼굴을 다 살펴보면 인물 앨범 제안을 새로 구한다.
+        // 얼굴을 다 살펴봤을 때와, 합치기·이름 바꾸기처럼 사람이 바뀌었을 때 인물 앨범 제안을 새로 구한다.
+        // 살펴보는 동안에는 묶음마다 바뀌므로 끝날 때 한 번만.
         .onChange(of: indexer.progress == nil) { _, idle in
-            if idle, peopleEnabled, pro.isPro { model.refresh(container: context.container) }
+            if idle { refreshPeopleSuggestions() }
+        }
+        .onChange(of: indexer.revision) { _, _ in
+            if indexer.progress == nil { refreshPeopleSuggestions() }
         }
     }
 
@@ -90,12 +94,14 @@ struct AutoClassifySection: View {
         }
     }
 
-    /// 장면·얼굴 분석 진행. 둘 다 돌면 한 줄에 같이 보인다.
+    private func refreshPeopleSuggestions() {
+        if peopleEnabled, pro.isPro { model.refresh(container: context.container) }
+    }
+
+    /// 얼굴 찾기 진행.
     private var progressText: String? {
-        var parts: [String] = []
-        if let p = model.sceneProgress { parts.append("사진 살펴보는 중 \(p.done.formatted())/\(p.total.formatted())") }
-        if peopleEnabled, let p = indexer.progress { parts.append("얼굴 찾는 중 \(p.done.formatted())/\(p.total.formatted())") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        guard peopleEnabled, let p = indexer.progress else { return nil }
+        return "얼굴 찾는 중 \(p.done.formatted())/\(p.total.formatted())"
     }
 
     private func reloadPeople() {
@@ -110,8 +116,7 @@ struct AutoClassifySection: View {
     private func cards(_ items: [AutoSuggestion]) -> some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 12) {
-                // 인물 제안을 앞에 둔다.
-                ForEach(items.filter(\.isPerson) + items.filter { !$0.isPerson }) { item in
+                ForEach(items) { item in
                     Button { reviewing = item } label: { SuggestionCard(suggestion: item, faces: faces(for: item)) }
                         .buttonStyle(PressableStyle())
                         .accessibilityIdentifier("auto-suggestion")

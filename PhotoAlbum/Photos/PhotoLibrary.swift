@@ -32,8 +32,15 @@ enum PhotoLibrary {
     /// 이보다 작은 이미지만 썸네일로 기억한다. 크게 보는 사진은 메모리를 많이 써서 두지 않는다.
     private static let thumbnailPixels: CGFloat = 600
 
+    /// 사진 권한을 받은 뒤에만 보관함을 읽는다. 권한을 정하기 전에 PhotoKit을 건드리면 iOS가 권한 창을
+    /// 저절로 띄워, 처음 켤 때 안내보다 권한 창이 먼저 뜬다.
+    static var canRead: Bool {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        return status == .authorized || status == .limited
+    }
+
     static func asset(_ identifier: String) -> PHAsset? {
-        guard !identifier.isEmpty else { return nil }
+        guard !identifier.isEmpty, canRead else { return nil }
         if let cached = assets.object(forKey: identifier as NSString) { return cached }
         let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
         if let asset { assets.setObject(asset, forKey: identifier as NSString) }
@@ -75,6 +82,7 @@ enum PhotoLibrary {
 
     static func creationDates(for identifiers: [String]) -> [String: Date] {
         var dates: [String: Date] = [:]
+        guard canRead else { return dates }
         PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil).enumerateObjects { asset, _, _ in
             dates[asset.localIdentifier] = asset.creationDate
         }

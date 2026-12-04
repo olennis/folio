@@ -92,6 +92,7 @@ extension PhotoLibrary {
     /// 아직 앨범에 넣지 않은 사진의 촬영 날짜와 위치.
     static func signatures(for identifiers: [String]) -> [PhotoSignature] {
         var result: [PhotoSignature] = []
+        guard canRead else { return result }
         PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil).enumerateObjects { asset, _, _ in
             result.append(PhotoSignature(
                 takenAt: asset.creationDate,

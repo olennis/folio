@@ -32,6 +32,37 @@ extension Array where Element == PersonSummary {
     }
 }
 
+/// 사진마다 나온 사람. 정리 탭에서 고른 사진의 사람으로 걸러 보는 데 쓴다.
+struct PeopleIndex: Equatable {
+    let people: [UUID: PersonSummary]
+    let byPhoto: [String: [UUID]]
+
+    static let empty = PeopleIndex(people: [])
+
+    /// 숨긴 사람은 뺀다.
+    init(people list: [PersonSummary]) {
+        let shown = list.filter { !$0.isHidden }
+        people = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var byPhoto: [String: [UUID]] = [:]
+        for person in shown {
+            for id in person.assetIDs { byPhoto[id, default: []].append(person.id) }
+        }
+        self.byPhoto = byPhoto
+    }
+
+    /// 고른 사진들에 나온 사람. 고른 사진에 많이 나온 사람부터, 같으면 사진이 많은 사람부터.
+    func people(in photos: Set<String>, limit: Int = 3) -> [PersonSummary] {
+        var counts: [UUID: Int] = [:]
+        for photo in photos {
+            for id in byPhoto[photo] ?? [] { counts[id, default: 0] += 1 }
+        }
+        return counts.compactMap { id, count in people[id].map { ($0, count) } }
+            .sorted { ($0.1, $0.0.photoCount) > ($1.1, $1.0.photoCount) }
+            .prefix(limit)
+            .map(\.0)
+    }
+}
+
 /// 사람 한 명의 얼굴 하나(사진과 상자).
 struct FaceSummary: Identifiable, Hashable, Sendable {
     let id: UUID

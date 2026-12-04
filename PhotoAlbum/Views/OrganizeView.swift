@@ -1,3 +1,4 @@
+import Combine
 import Photos
 import SwiftData
 import SwiftUI
@@ -18,6 +19,12 @@ struct OrganizeView: View {
     @State private var albumNames: [String: [String]] = [:]
     /// 지금 격자에 보이는 사진. 그릴 때마다 수천 장을 거르지 않게 미리 구해 둔다.
     @State private var items: [String] = []
+    /// 사람으로 거르기 전의 사진(미정리 또는 모든 사진). 사람 칩의 사진 수를 센다.
+    @State private var baseIDs: Set<String> = []
+    /// 사진마다 나온 사람. 인물 찾기를 켠 Pro 사용자만.
+    @State private var peopleIndex = PeopleIndex.empty
+    /// 이 사람이 나온 사진만 본다. 고른 사진의 사람 칩을 누르면 정해진다.
+    @State private var personFilter: UUID?
     /// 사진마다 찍은 해. 격자 오른쪽 연도 막대에 쓴다.
     @State private var photoYears: [String: Int] = [:]
     @State private var yearMarks: [YearMark] = []
@@ -105,6 +112,8 @@ struct OrganizeView: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if !selected.isEmpty {
+                    VStack(spacing: 8) {
+                    personChips
                     Button {
                         showAlbums = true
                     } label: {
@@ -115,6 +124,7 @@ struct OrganizeView: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
                     .padding(.horizontal, 20)
+                    }
                     .padding(.bottom, 8)
                     .transition(.opacity.combined(with: .offset(y: 16)))
                 }
@@ -133,11 +143,17 @@ struct OrganizeView: View {
             .sensoryFeedback(.success, trigger: addedCount)
             .task(id: LoadKey(status: access.status.rawValue, linkCount: links.count, token: reloadToken)) {
                 await load()
+                await loadPeople()
                 refreshAuto()
             }
             .onChange(of: pro.isPro) { _, _ in refreshAuto() }
             // 보이지 않게 된 사진이 선택에 남아 같이 들어가지 않게 한다.
             .onChange(of: showsAll) { _, _ in updateItems() }
+            .onChange(of: personFilter) { _, _ in updateItems() }
+            // 얼굴 분석이 도는 동안에는 묶음마다 바뀌므로, 잠잠해지면 한 번 다시 읽는다.
+            .onReceive(PeopleIndexer.shared.$revision.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
+                Task { await loadPeople() }
+            }
             // 다른 앱에서 사진이 늘었을 수 있으니 탭에 들어올 때마다 다시 본다.
             .onAppear { if loaded { reloadToken += 1 } }
         }
@@ -168,9 +184,12 @@ struct OrganizeView: View {
         VStack {
             AutoClassifySection()
             scopePicker
-            Text(showsAll
+            if let person = personFilter.flatMap({ peopleIndex.people[$0] }) {
+                filterBar(person)
+            }
+            Text(personFilter.flatMap { peopleIndex.people[$0] }.map { "\($0.displayName) 사진 \(items.count.formatted())장 · 오른쪽 위 ‘전체 선택’으로 한 번에 고를 수 있어요" } ?? (showsAll
                  ? "사진 \(items.count.formatted())장 · 앨범에 든 사진도 다른 앨범에 넣을 수 있어요"
-                 : "미정리 사진 \(items.count.formatted())장 · 아직 어느 앨범에도 없는 사진")
+                 : "미정리 사진 \(items.count.formatted())장 · 아직 어느 앨범에도 없는 사진"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -358,8 +377,76 @@ struct OrganizeView: View {
         return names.isEmpty ? "앨범에 든 사진" : "앨범 \(names.joined(separator: ", "))에 든 사진"
     }
 
+    /// 고른 사진에 나온 사람. 누르면 그 사람이 나온 사진만 남는다.
+    @ViewBuilder private var personChips: some View {
+        let people = personFilter == nil ? peopleIndex.people(in: selected) : []
+        if !people.isEmpty {
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(people) { person in
+                        let count = person.assetIDs.reduce(0) { $0 + (baseIDs.contains($1) ? 1 : 0) }
+                        Button { personFilter = person.id } label: {
+                            HStack(spacing: 6) {
+                                FaceThumbnail(assetID: person.faceAssetID, box: person.faceBox, size: 26)
+                                Text("\(person.displayName) 사진만 · \(count.formatted())장")
+                                    .font(.subheadline.weight(.semibold))
+                                    .lineLimit(1)
+                            }
+                            .padding(.leading, 4)
+                            .padding(.trailing, 12)
+                            .padding(.vertical, 4)
+                            .background(.regularMaterial, in: Capsule())
+                        }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityLabel("\(person.displayName) 사진 \(count)장만 보기")
+                        .accessibilityIdentifier("person-filter-chip")
+                    }
+                }
+            }
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .scrollIndicators(.hidden)
+        }
+    }
+
+    private func filterBar(_ person: PersonSummary) -> some View {
+        HStack(spacing: 8) {
+            FaceThumbnail(assetID: person.faceAssetID, box: person.faceBox, size: 28)
+            Text("\(person.displayName) 사진만 보는 중")
+                .font(.subheadline.weight(.semibold))
+            Spacer()
+            Button("모두 보기") { personFilter = nil }
+                .font(.subheadline)
+                .accessibilityIdentifier("person-filter-clear")
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+    }
+
+    /// 사진마다 나온 사람을 다시 읽는다. 인물 찾기를 켠 Pro 사용자만.
+    private func loadPeople() async {
+        guard pro.isPro, PeopleSettings.isEnabled, let container = PeopleIndexer.shared.container else {
+            if peopleIndex != .empty { peopleIndex = .empty }
+            return
+        }
+        let index = await Task.detached(priority: .userInitiated) { PeopleIndex(people: PeopleQuery.people(in: container)) }.value
+        guard index != peopleIndex else { return }
+        peopleIndex = index
+        if personFilter != nil { updateItems() }
+    }
+
     private func updateItems() {
-        let next = showsAll ? libraryIDs : libraryIDs.filter { albumNames[$0] == nil }
+        let base = showsAll ? libraryIDs : libraryIDs.filter { albumNames[$0] == nil }
+        baseIDs = Set(base)
+        var next = base
+        if let id = personFilter {
+            let photos = Set(peopleIndex.people[id]?.assetIDs ?? [])
+            next = base.filter(photos.contains)
+            // 그 사람 사진을 다 넣었으면(또는 사람이 사라졌으면) 거르기를 푼다.
+            if next.isEmpty {
+                personFilter = nil
+                next = base
+            }
+        }
         if next != items {
             items = next
             yearMarks = YearMark.marks(for: next, years: photoYears)

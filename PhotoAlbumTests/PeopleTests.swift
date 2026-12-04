@@ -543,3 +543,20 @@ final class PersonSuggestionTests: XCTestCase {
         XCTAssertTrue(groups.others.isEmpty)
     }
 }
+
+/// 정리 탭에서 고른 사진의 사람으로 걸러 보기.
+final class PeopleIndexTests: XCTestCase {
+    private func person(_ name: String, _ photos: [String], hidden: Bool = false) -> PersonSummary {
+        PersonSummary(id: UUID(), name: name, isHidden: hidden, isConfirmed: false, assetIDs: photos, faceAssetID: nil, faceBox: nil)
+    }
+
+    func testPeopleInSelectedPhotosComeMostSeenFirst() {
+        let haon = person("하온", ["a", "b", "c", "d"])
+        let zion = person("지온", ["b", "e"])
+        let stranger = person("모름", ["x"], hidden: true)
+        let index = PeopleIndex(people: [haon, zion, stranger])
+        XCTAssertEqual(index.people(in: ["a", "b"]).map(\.name), ["하온", "지온"], "고른 두 장에 다 나온 하온이 먼저")
+        XCTAssertEqual(index.people(in: ["e"]).map(\.name), ["지온"])
+        XCTAssertTrue(index.people(in: ["x", "zz"]).isEmpty, "숨긴 사람과 사람 없는 사진은 없다")
+    }
+}

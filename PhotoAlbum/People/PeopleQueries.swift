@@ -13,6 +13,8 @@ struct PersonSummary: Identifiable, Hashable, Sendable {
     let assetIDs: [String]
     let faceAssetID: String?
     let faceBox: CGRect?
+    /// 이어 둔 인물 앨범.
+    var albumID: UUID? = nil
 
     var displayName: String { name ?? "이름 없음" }
     var photoCount: Int { assetIDs.count }
@@ -82,7 +84,8 @@ enum PeopleQuery {
             let face = person.representativeFace
             return PersonSummary(
                 id: person.id, name: person.name, isHidden: person.isHidden, isConfirmed: person.isConfirmed,
-                assetIDs: assets, faceAssetID: face?.assetLocalIdentifier, faceBox: face?.box
+                assetIDs: assets, faceAssetID: face?.assetLocalIdentifier, faceBox: face?.box,
+                albumID: person.albumID
             )
         }
         .sorted { ($0.name == nil ? 1 : 0, -$0.photoCount) < ($1.name == nil ? 1 : 0, -$1.photoCount) }

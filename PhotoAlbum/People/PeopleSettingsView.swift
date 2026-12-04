@@ -86,8 +86,13 @@ struct PeopleSettingsView: View {
                 if enabled {
                     Section {
                         Toggle("Wi‑Fi에서 iCloud 사진도 분석", isOn: $downloadsOnWiFi)
+                            .onChange(of: downloadsOnWiFi) { _, on in if on { indexer.restart() } }
                     } footer: {
-                        Text("iCloud에만 있는 사진은 Wi‑Fi에 연결되어 있을 때만 내려받아 분석해요. 끄면 기기에 있는 사진만 분석해요.")
+                        if !downloadsOnWiFi, indexer.cloudOnlyCount > 0 {
+                            Text("iCloud에만 있는 사진 \(indexer.cloudOnlyCount.formatted())장은 건너뛰었어요. 켜면 Wi‑Fi에 연결되어 있을 때 내려받아 분석해요.")
+                        } else {
+                            Text("iCloud에만 있는 사진은 Wi‑Fi에 연결되어 있을 때만 내려받아 분석해요. 끄면 기기에 있는 사진만 분석해요.")
+                        }
                     }
                     if let progress = indexer.progress {
                         Section("진행") {

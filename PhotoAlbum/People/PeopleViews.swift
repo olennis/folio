@@ -69,7 +69,7 @@ struct PeopleSection: View {
     private var faces: some View {
         ScrollView(.horizontal) {
             LazyHStack(alignment: .top, spacing: 14) {
-                ForEach(people.prefix(12)) { person in
+                ForEach(people.splitByFrequency.main.prefix(12)) { person in
                     NavigationLink { PersonDetailView(personID: person.id) } label: {
                         VStack(spacing: 6) {
                             FaceThumbnail(assetID: person.faceAssetID, box: person.faceBox, size: 68)
@@ -111,28 +111,41 @@ struct PeopleView: View {
     @State private var settings = false
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
+    /// 사진이 적은 사람("그 밖의 사람")을 펼쳤는지.
+    @State private var showOthers = false
 
     private let columns = [GridItem(.adaptive(minimum: 96), spacing: 16)]
 
     var body: some View {
+        let groups = people.splitByFrequency
         ScrollView {
             if access.status == .limited { LimitedAccessBanner().padding(.horizontal, 20) }
-            LazyVGrid(columns: columns, spacing: 20) {
-                ForEach(people) { person in
-                    if selecting {
-                        Button { toggle(person.id) } label: { cell(person) }
-                            .buttonStyle(PressableStyle())
-                            .accessibilityAddTraits(selected.contains(person.id) ? .isSelected : [])
-                            .accessibilityIdentifier("person-cell")
-                    } else {
-                        NavigationLink { PersonDetailView(personID: person.id) } label: { cell(person) }
-                            .buttonStyle(PressableStyle())
-                            .contextMenu { menu(person) }
-                            .accessibilityIdentifier("person-cell")
+            grid(groups.main)
+            if !groups.others.isEmpty {
+                Button {
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { showOthers.toggle() }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("그 밖의 사람 \(groups.others.count.formatted())명")
+                                .font(.headline)
+                            Text("사진이 \(PersonSummary.frequentMinimum)장보다 적은 사람이에요. 같은 사람이면 합쳐 주세요.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(showOthers ? 180 : 0))
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 20)
+                .accessibilityIdentifier("people-others")
+                if showOthers { grid(groups.others) }
             }
-            .padding(20)
             if people.isEmpty {
                 ContentUnavailableView("찾은 사람이 없어요", systemImage: "person.2", description: Text(showHidden ? "숨긴 사람도 없어요." : "사진을 살펴보면 여기에 사람이 모여요."))
             }
@@ -174,6 +187,25 @@ struct PeopleView: View {
         }
         .modifier(RenamePersonAlert(person: $renaming))
         .task(id: "\(indexer.revision)#\(showHidden)") { reload() }
+    }
+
+    private func grid(_ list: [PersonSummary]) -> some View {
+        LazyVGrid(columns: columns, spacing: 20) {
+            ForEach(list) { person in
+                if selecting {
+                    Button { toggle(person.id) } label: { cell(person) }
+                        .buttonStyle(PressableStyle())
+                        .accessibilityAddTraits(selected.contains(person.id) ? .isSelected : [])
+                        .accessibilityIdentifier("person-cell")
+                } else {
+                    NavigationLink { PersonDetailView(personID: person.id) } label: { cell(person) }
+                        .buttonStyle(PressableStyle())
+                        .contextMenu { menu(person) }
+                        .accessibilityIdentifier("person-cell")
+                }
+            }
+        }
+        .padding(20)
     }
 
     private var chosen: [PersonSummary] { people.filter { selected.contains($0.id) } }

@@ -284,6 +284,62 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(indexed, Set(ids))
     }
 
+    /// 일부 사진이 iCloud에만 있는 보관함. `allowNetwork`면 받아 온다.
+    private struct CloudSource: FacePhotoSource {
+        let ids: [String]
+        let cloud: Set<String>
+        func assetIDs() -> [String] { ids }
+        func image(for assetID: String, allowNetwork: Bool) -> CGImage? {
+            FakeSource(ids: ids).image(for: assetID, allowNetwork: allowNetwork)
+        }
+        func load(_ assetID: String, allowNetwork: Bool) -> FaceImageLoad {
+            if cloud.contains(assetID), !allowNetwork { return .inCloud }
+            return image(for: assetID, allowNetwork: allowNetwork).map(FaceImageLoad.image) ?? .failed
+        }
+    }
+
+    func testCloudOnlyPhotosAreSkippedUntilDownloadsAreAllowed() async throws {
+        let (store, _) = try makeStore()
+        let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())
+        let ids = (0..<10).map { "photo-\($0)" }
+        let source = CloudSource(ids: ids, cloud: ["photo-3", "photo-4", "photo-5"])
+
+        await PeopleIndexer.run(store: store, source: source, pipeline: pipeline, clusterer: AverageLinkageClusterer(),
+                                reclusterEvery: 10, allowNetwork: false) { _, _ in }
+        var cloudOnly = await store.cloudOnlyAssetIDs()
+        XCTAssertEqual(cloudOnly, ["photo-3", "photo-4", "photo-5"])
+
+        // 다시 돌려도 iCloud 사진을 다시 시도하지 않는다.
+        let seen = ProgressBox()
+        await PeopleIndexer.run(store: store, source: source, pipeline: pipeline, clusterer: AverageLinkageClusterer(),
+                                reclusterEvery: 10, allowNetwork: false) { done, total in await seen.record(done, total) }
+        let total = await seen.values.first?.1
+        XCTAssertEqual(total, 0)
+
+        // iCloud 사진 받기를 켜면 그 사진만 보고 기록을 지운다.
+        let seen2 = ProgressBox()
+        await PeopleIndexer.run(store: store, source: source, pipeline: pipeline, clusterer: AverageLinkageClusterer(),
+                                reclusterEvery: 10, allowNetwork: true) { done, total in await seen2.record(done, total) }
+        let total2 = await seen2.values.first?.1
+        XCTAssertEqual(total2, 3)
+        cloudOnly = await store.cloudOnlyAssetIDs()
+        XCTAssertTrue(cloudOnly.isEmpty)
+        let indexed = await store.indexedAssetIDs()
+        XCTAssertEqual(indexed, Set(ids))
+    }
+
+    func testCloudOnlyRecordsDropWhenPhotoIsDeleted() async throws {
+        let (store, _) = try makeStore()
+        let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())
+        let ids = (0..<4).map { "photo-\($0)" }
+        await PeopleIndexer.run(store: store, source: CloudSource(ids: ids, cloud: ["photo-1"]), pipeline: pipeline,
+                                clusterer: AverageLinkageClusterer(), reclusterEvery: 10, allowNetwork: false) { _, _ in }
+        await PeopleIndexer.run(store: store, source: CloudSource(ids: ids.filter { $0 != "photo-1" }, cloud: []), pipeline: pipeline,
+                                clusterer: AverageLinkageClusterer(), reclusterEvery: 10, allowNetwork: false) { _, _ in }
+        let cloudOnly = await store.cloudOnlyAssetIDs()
+        XCTAssertTrue(cloudOnly.isEmpty)
+    }
+
     func testEmbeddingValidityCheck() {
         let good = [Float](repeating: 0.12, count: 128) // 길이 1.36
         XCTAssertTrue(CoreMLFaceEmbedder.isValid(good))
@@ -328,5 +384,27 @@ final class PersonSuggestionTests: XCTestCase {
         XCTAssertEqual(Set(fill.first?.assetIDs ?? []), ["p1", "p2"])
         let full = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0", "p1", "p2"])
         XCTAssertTrue(AutoClassifier.people([named], photos: photos(3), albums: [full], thresholds: .init()).isEmpty)
+    }
+
+    // MARK: 목록 나누기
+
+    private func summary(photos: Int, name: String? = nil, confirmed: Bool = false) -> PersonSummary {
+        PersonSummary(id: UUID(), name: name, isHidden: false, isConfirmed: confirmed,
+                      assetIDs: (0..<photos).map { "p\($0)" }, faceAssetID: nil, faceBox: nil)
+    }
+
+    func testSplitByFrequencyFoldsPeopleWithFewPhotos() {
+        let many = summary(photos: 5), few = summary(photos: 2)
+        let named = summary(photos: 2, name: "서윤"), confirmed = summary(photos: 3, confirmed: true)
+        let groups = [many, few, named, confirmed].splitByFrequency
+        XCTAssertEqual(groups.main.map(\.id), [many.id, named.id, confirmed.id])
+        XCTAssertEqual(groups.others.map(\.id), [few.id])
+    }
+
+    func testSplitByFrequencyShowsEveryoneWhenNobodyIsFrequent() {
+        let people = [summary(photos: 2), summary(photos: 3)]
+        let groups = people.splitByFrequency
+        XCTAssertEqual(groups.main.map(\.id), people.map(\.id))
+        XCTAssertTrue(groups.others.isEmpty)
     }
 }

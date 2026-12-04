@@ -152,18 +152,17 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["제주 가족여행"].waitForExistence(timeout: 5))
     }
 
-    func testFilterShowsOnlyAlbumsOfThatKind() {
+    /// 보관함 맨 위에 인물 앨범이 먼저 보이고, 누르면 열린다. 카드 더미는 모든 앨범 그대로.
+    func testLibraryShowsPersonAlbumsOnTop() {
         let position = app.staticTexts["deck-position"]
         XCTAssertTrue(position.label.hasSuffix("/ 4"), position.label)
-
-        app.segmentedControls.buttons["인물"].tap()
-        let person = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "서윤이 성장 앨범")).firstMatch
-        XCTAssertTrue(person.waitForExistence(timeout: 5), "인물 앨범만 남아야 한다")
-        XCTAssertFalse(frontCard.exists)
-        shot("08-filter-person")
-
-        app.segmentedControls.buttons["전체"].tap()
-        XCTAssertTrue(frontCard.waitForExistence(timeout: 5))
+        let person = app.buttons.matching(identifier: "library-person").firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 5), "인물 앨범이 맨 위 줄에 보인다")
+        XCTAssertTrue(person.label.hasPrefix("서윤이 성장 앨범"), person.label)
+        XCTAssertEqual(app.buttons.matching(identifier: "library-person").count, 1, "인물 앨범만 줄에 오른다")
+        shot("08-library-people")
+        person.tap()
+        XCTAssertTrue(app.navigationBars["서윤이 성장 앨범"].waitForExistence(timeout: 5))
     }
 
     func testViewerStepsWithButtonsAndMiniBarReturnsToThatPhoto() {

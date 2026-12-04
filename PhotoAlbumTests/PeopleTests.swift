@@ -75,6 +75,9 @@ final class PeopleTests: XCTestCase {
 
     // MARK: 저장소
 
+    /// 테스트가 끝난 뒤에도 쓰일 수 있는 저장소. XCTest는 실행이 끝날 때까지 테스트 객체를 들고 있다.
+    private var keepAlive: [AnyObject] = []
+
     private func makeStore() throws -> (FaceStore, ModelContainer) {
         let container = try FaceStoreContainer.make(inMemory: true)
         return (FaceStore(modelContainer: container), container)
@@ -232,6 +235,37 @@ final class PeopleTests: XCTestCase {
                 return PeopleTests.embedding(person: index % 3, jitter: index)
             }
         }
+    }
+
+    /// "누구예요?"에 이름을 적으면 사람 이름, 인물 앨범, 둘의 연결이 한꺼번에 생긴다.
+    @MainActor
+    func testNamingNewPersonCreatesAlbumNameAndLink() async throws {
+        let (store, faces) = try makeStore()
+        await add(store, person: 0, count: 4, prefix: "a")
+        await store.recluster(using: AverageLinkageClusterer())
+        PeopleIndexer.shared.configure(container: faces, source: FakeSource(ids: []),
+                                       pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        let person = try XCTUnwrap(people(faces).first)
+        let albums = try ModelContainer(for: Album.self, Photo.self, AlbumPhoto.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        // apply가 띄운 사진 정보 새로 고침이 테스트가 끝난 뒤 이 저장소를 만지므로 살려 둔다.
+        keepAlive.append(albums)
+        let snapshot = PersonSnapshot(id: person.id, name: nil, isHidden: false, assetIDs: person.assetIDs)
+        var thresholds = AutoClassifier.Thresholds()
+        thresholds.personMinimum = 1
+        let ask = try XCTUnwrap(AutoClassifier.people([snapshot], photos: [], albums: [], thresholds: thresholds).first)
+        XCTAssertTrue(ask.asksWho)
+
+        let model = AutoClassifyModel(defaults: UserDefaults(suiteName: "naming-\(UUID())")!)
+        let applied = await model.apply(ask, title: "하온", assetIDs: ask.assetIDs, context: albums.mainContext)
+        let album = try XCTUnwrap(applied)
+
+        XCTAssertEqual(album.title, "하온")
+        XCTAssertEqual(album.kind, .person)
+        XCTAssertEqual(album.links.count, 4)
+        let named = try XCTUnwrap(people(faces).first { $0.id == person.id })
+        XCTAssertEqual(named.name, "하온")
+        XCTAssertEqual(named.albumID, album.id)
     }
 
     func testIndexingResumesWithoutRedoingPhotosAndDropsDeletedOnes() async throws {
@@ -416,7 +450,8 @@ final class PersonSuggestionTests: XCTestCase {
         let person = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ids)
         let found = AutoClassifier.people([person], photos: photos(12), albums: [], thresholds: .init())
         XCTAssertEqual(found.count, 1)
-        XCTAssertEqual(found[0].title, "이름 없는 인물")
+        XCTAssertEqual(found[0].title, "", "이름 없는 사람은 비워 두고 누구예요?로 묻는다")
+        XCTAssertTrue(found[0].asksWho)
         XCTAssertEqual(found[0].assetIDs.first, "p11", "찍은 순서(오래된 사진부터)")
         XCTAssertNil(found[0].targetAlbumID)
     }

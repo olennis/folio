@@ -422,9 +422,9 @@ struct OrganizeView: View {
         .padding(.bottom, 4)
     }
 
-    /// 사진마다 나온 사람을 다시 읽는다. 인물 찾기를 켠 Pro 사용자만.
+    /// 사진마다 나온 사람을 다시 읽는다. 인물 찾기를 켠 사람만.
     private func loadPeople() async {
-        guard pro.isPro, PeopleSettings.isEnabled, let container = PeopleIndexer.shared.container else {
+        guard PeopleSettings.isEnabled, let container = PeopleIndexer.shared.container else {
             if peopleIndex != .empty { peopleIndex = .empty }
             return
         }

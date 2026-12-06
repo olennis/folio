@@ -8,7 +8,7 @@ final class PhotoAlbumUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
         // 실기기용으로 기억해 둔 Pro 강제 값이 테스트 사이에 남지 않게 지우고 시작한다.
-        app.launchArguments = ["-seedDemo", "-forcePro", "CLEAR"]
+        app.launchArguments = ["-seedDemo", "-onboarded", "YES", "-forcePro", "CLEAR"]
         // 사진 권한을 시뮬레이터에 남은 값(허용 안 함·추가만 허용)에 맡기지 않는다. 매번 처음부터 묻게 하고 전체 접근을 준다.
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
@@ -266,7 +266,7 @@ final class PhotoAlbumUITests: XCTestCase {
     /// 앱을 주어진 실행 인자로 다시 켜고 보관함으로 간다.
     private func relaunch(_ arguments: [String]) {
         app.terminate()
-        app.launchArguments = ["-seedDemo"] + arguments
+        app.launchArguments = ["-seedDemo", "-onboarded", "YES"] + arguments
         app.launch()
         let library = app.tabBars.firstMatch.buttons["보관함"]
         XCTAssertTrue(library.waitForExistence(timeout: 15))
@@ -455,6 +455,22 @@ final class PhotoAlbumUITests: XCTestCase {
     private func openOrganize() {
         app.tabBars.firstMatch.buttons["정리"].tap()
         XCTAssertTrue(app.navigationBars["정리"].waitForExistence(timeout: 10))
+    }
+
+    /// 처음 켜면 안내를 보고, "시작하기"로 사진 권한과 인물 찾기를 한 번에 켠다.
+    func testFirstLaunchTurnsOnPeopleFromOnboarding() {
+        app.terminate()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-seedDemo", "-onboarded", "NO", "-forcePro", "NO", "-peopleReset", "YES"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["onboarding-title"].waitForExistence(timeout: 10), "처음 켜면 안내가 뜬다")
+        shot("30-onboarding")
+        app.buttons["onboarding-start"].tap()
+        allowFullPhotoAccess()
+        XCTAssertTrue(app.staticTexts["onboarding-title"].waitForNonExistence(timeout: 5))
+        openOrganize()
+        XCTAssertTrue(app.staticTexts["인물"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["people-enable"].exists, "안내에서 시작하면 인물 찾기가 켜져 있다")
     }
 
     /// 인물 찾기는 무료로도 켠다.

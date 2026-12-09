@@ -449,6 +449,30 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["1장 선택됨"].waitForExistence(timeout: 5))
     }
 
+    func testOrganizeSortsOldestFirst() {
+        app.terminate()
+        app.launchArguments = ["-inMemoryStore", "YES"]
+        app.launch()
+        app.tabBars.firstMatch.buttons["정리"].tap()
+        XCTAssertTrue(app.buttons.matching(identifier: "unsorted-photo").firstMatch.waitForExistence(timeout: 15))
+        let count = app.staticTexts["unsorted-count"].label
+        let sort = app.buttons["organize-sort"]
+        XCTAssertTrue(sort.waitForExistence(timeout: 5))
+
+        // 고른 순서가 메뉴에 보이고, 사진 수는 그대로다. 끝에 최신순으로 돌려 다른 테스트에 남기지 않는다.
+        for order in ["오래된 순", "최신순"] {
+            // 메뉴가 닫히는 동안에는 눌리지 않는다.
+            wait(for: [expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: sort)], timeout: 5)
+            sort.tap()
+            // 정렬 버튼도 같은 이름을 달 수 있어 메뉴 항목만 누른다.
+            app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", order, "organize-sort")).firstMatch.tap()
+            let shown = expectation(for: NSPredicate(format: "label CONTAINS %@", order), evaluatedWith: sort)
+            wait(for: [shown], timeout: 5)
+            XCTAssertEqual(app.staticTexts["unsorted-count"].label, count, "순서만 바뀌고 사진 수는 같다")
+            if order == "오래된 순" { shot("30-organize-sort") }
+        }
+    }
+
     // MARK: 인물
 
     private func openOrganize() {

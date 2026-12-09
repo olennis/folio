@@ -31,6 +31,8 @@ struct OrganizeView: View {
     /// 스크롤마다 바뀌므로 지켜보지 않고 들고만 있는다(막대만 지켜본다).
     @State private var yearScroll = YearScrollState()
     @AppStorage("organizeShowsAll") private var showsAll = false
+    /// 오래된 사진부터 볼지. 기본은 사진 앱처럼 최신순.
+    @AppStorage("organizeOldestFirst") private var oldestFirst = false
     @State private var reloadToken = 0
     @State private var loaded = false
     @State private var selected: Set<String> = []
@@ -150,6 +152,7 @@ struct OrganizeView: View {
             // 보이지 않게 된 사진이 선택에 남아 같이 들어가지 않게 한다.
             .onChange(of: showsAll) { _, _ in updateItems() }
             .onChange(of: personFilter) { _, _ in updateItems() }
+            .onChange(of: oldestFirst) { _, _ in updateItems() }
             // 얼굴 분석이 도는 동안에는 묶음마다 바뀌므로, 잠잠해지면 한 번 다시 읽는다.
             .onReceive(PeopleIndexer.shared.$revision.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
                 Task { await loadPeople() }
@@ -176,6 +179,10 @@ struct OrganizeView: View {
             // 끌어서 고르는 동안에는 손가락이 화면을 밀지 않는다. 끝으로 가면 대신 저절로 넘긴다.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.viewport = $0 }
             .sensoryFeedback(.selection, trigger: dragTicks)
+            // 순서를 바꾸면 새 순서의 처음부터 본다.
+            .onChange(of: oldestFirst) { _, _ in
+                if let first = self.items.first { proxy.scrollTo(first, anchor: .top) }
+            }
         }
     }
 
@@ -187,15 +194,18 @@ struct OrganizeView: View {
             if let person = personFilter.flatMap({ peopleIndex.people[$0] }) {
                 filterBar(person)
             }
+            HStack(alignment: .firstTextBaseline) {
             Text(personFilter.flatMap { peopleIndex.people[$0] }.map { "\($0.displayName) 사진 \(items.count.formatted())장 · 오른쪽 위 ‘전체 선택’으로 한 번에 고를 수 있어요" } ?? (showsAll
                  ? "사진 \(items.count.formatted())장 · 앨범에 든 사진도 다른 앨범에 넣을 수 있어요"
                  : "미정리 사진 \(items.count.formatted())장 · 아직 어느 앨범에도 없는 사진"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
                 .accessibilityIdentifier("unsorted-count")
+                sortMenu
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 8)
             LazyVGrid(
                 columns: Array(repeating: GridItem(.flexible(), spacing: Self.gridSpacing), count: Self.gridColumns),
                 spacing: Self.gridSpacing
@@ -294,6 +304,20 @@ struct OrganizeView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 4)
         .accessibilityIdentifier("organize-scope")
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("정렬", selection: $oldestFirst) {
+                Text("최신순").tag(false)
+                Text("오래된 순").tag(true)
+            }
+        } label: {
+            Label(oldestFirst ? "오래된 순" : "최신순", systemImage: "arrow.up.arrow.down")
+                .font(.footnote.weight(.medium))
+                .fixedSize()
+        }
+        .accessibilityIdentifier("organize-sort")
     }
 
     private func cell(_ id: String, isOn: Bool) -> some View {
@@ -437,14 +461,15 @@ struct OrganizeView: View {
     private func updateItems() {
         let base = showsAll ? libraryIDs : libraryIDs.filter { albumNames[$0] == nil }
         baseIDs = Set(base)
-        var next = base
+        var next = oldestFirst ? Array(base.reversed()) : base
         if let id = personFilter {
             let photos = Set(peopleIndex.people[id]?.assetIDs ?? [])
-            next = base.filter(photos.contains)
+            let all = next
+            next = all.filter(photos.contains)
             // 그 사람 사진을 다 넣었으면(또는 사람이 사라졌으면) 거르기를 푼다.
             if next.isEmpty {
                 personFilter = nil
-                next = base
+                next = all
             }
         }
         if next != items {

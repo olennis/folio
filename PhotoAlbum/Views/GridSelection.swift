@@ -39,15 +39,22 @@ enum GridSelection {
         let base: Set<String>
 
         init(anchor: Int, items: [String], selected: Set<String>) {
-            self.anchor = anchor
-            selecting = !selected.contains(items[anchor])
+            // 끄는 사이 사진이 지워져 목록이 줄어도 칸 번호가 범위를 넘지 않게 한다.
+            self.anchor = Self.clamp(anchor, items)
+            selecting = items.isEmpty || !selected.contains(items[self.anchor])
             base = selected
         }
 
         /// 손가락이 `current` 칸에 있을 때의 선택.
         func selection(to current: Int, in items: [String]) -> Set<String> {
-            let range = items[min(anchor, current)...max(anchor, current)]
+            guard !items.isEmpty else { return base }
+            let from = Self.clamp(anchor, items), to = Self.clamp(current, items)
+            let range = items[min(from, to)...max(from, to)]
             return selecting ? base.union(range) : base.subtracting(range)
+        }
+
+        private static func clamp(_ index: Int, _ items: [String]) -> Int {
+            min(max(index, 0), max(items.count - 1, 0))
         }
     }
 }

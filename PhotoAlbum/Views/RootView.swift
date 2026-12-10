@@ -13,6 +13,8 @@ struct RootView: View {
     @State private var tab = AppTab.home
     @State private var resuming: ResumeTarget?
     @State private var onboarding = Onboarding.isNeeded
+    /// 미니 바 높이. 큰 글자에서 제목이 잘리지 않게 글자 크기를 따라간다.
+    @ScaledMetric(relativeTo: .subheadline) private var miniBarHeight: CGFloat = 48
     @ObservedObject private var access = PhotoAccess.shared
 
     /// 미니 바가 돌아갈 자리. 앨범이 지워졌거나 사진이 빠졌으면 없다.
@@ -50,28 +52,11 @@ struct RootView: View {
             modernTabs.tabViewBottomAccessory(isEnabled: target != nil) {
                 if let target { MiniBar(target: target) { resuming = target } }
             }
-        } else if #available(iOS 18.0, *) {
-            modernTabs.overlay(alignment: .bottom) { floatingBar(target) }
         } else {
-            TabView(selection: $tab) {
-                HomeView(openLibrary: openLibrary)
-                    .tabItem { Label("홈", systemImage: "house.fill") }
-                    .tag(AppTab.home)
-                LibraryView()
-                    .tabItem { Label("보관함", systemImage: "rectangle.stack.fill") }
-                    .tag(AppTab.library)
-                OrganizeView()
-                    .tabItem { Label("정리", systemImage: "tray.full.fill") }
-                    .tag(AppTab.organize)
-                SearchView()
-                    .tabItem { Label("검색", systemImage: "magnifyingglass") }
-                    .tag(AppTab.search)
-            }
-            .overlay(alignment: .bottom) { floatingBar(target) }
+            modernTabs.overlay(alignment: .bottom) { floatingBar(target) }
         }
     }
 
-    @available(iOS 18.0, *)
     private var modernTabs: some View {
         TabView(selection: $tab) {
             Tab("홈", systemImage: "house.fill", value: AppTab.home) {
@@ -94,7 +79,7 @@ struct RootView: View {
     private func floatingBar(_ target: ResumeTarget?) -> some View {
         if let target {
             MiniBar(target: target) { resuming = target }
-                .frame(height: 48)
+                .frame(height: miniBarHeight)
                 .labelGlass(cornerRadius: 24)
                 .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
                 .padding(.horizontal, 20)

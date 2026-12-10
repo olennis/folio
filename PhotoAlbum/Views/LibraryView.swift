@@ -15,6 +15,8 @@ struct LibraryView: View {
     private var albums: [Album] { allAlbums }
     /// 인물 앨범과 이어진 사람(앨범 ID → 사람). 인물 줄의 얼굴로 쓴다.
     @State private var faces: [UUID: PersonSummary] = [:]
+    /// 인물 줄 높이. 큰 글자에서 이름이 잘리지 않게 글자 크기를 따라간다.
+    @ScaledMetric(relativeTo: .caption) private var peopleRowHeight: CGFloat = 88
     /// 맨 위 인물 줄. 잠긴 앨범은 뺀다.
     private var personAlbums: [Album] { allAlbums.filter { $0.kind == .person && !$0.isLocked } }
 
@@ -67,7 +69,7 @@ struct LibraryView: View {
         }
         .contentMargins(.horizontal, 20, for: .scrollContent)
         .scrollIndicators(.hidden)
-        .frame(height: 88)
+        .frame(height: peopleRowHeight)
     }
 
     private func loadFaces() {
@@ -86,12 +88,12 @@ struct LibraryView: View {
                 if !personAlbums.isEmpty { peopleRow }
                 if albums.isEmpty {
                     ContentUnavailableView {
-                        Label("앨범이 없습니다", systemImage: "rectangle.stack")
+                        Label("앨범이 없어요", systemImage: "rectangle.stack")
                     } description: {
-                        Text("인물, 여행처럼 묶고 싶은 단위로 첫 앨범을 만들어 보세요.")
+                        Text("사람별 앨범은 인물 찾기가 만들어 드려요. 여행·모임처럼 직접 묶고 싶은 사진은 새 앨범으로 만들어 보세요.")
                     } actions: {
                         Button("새로운 앨범") { beginCreate() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.prominent)
                     }
                 } else {
                     GeometryReader { geo in deck(in: geo.size) }
@@ -149,7 +151,7 @@ struct LibraryView: View {
                     }
                 }
             } message: {
-                Text("사진 원본과 다른 앨범에 들어 있는 사진은 지워지지 않습니다.")
+                Text(AlbumStore.deleteMessage(for: deleting, isPro: pro.isPro))
             }
             // 카드가 제자리에 들어가는 그 순간에만 울린다.
             .sensoryFeedback(.selection, trigger: front)
@@ -197,6 +199,9 @@ struct LibraryView: View {
                     : "\(item.album.title), 사진 \(item.album.photoCount)장"))
                 .accessibilityAction(named: "다음 앨범") { front = (current + 1) % count }
                 .accessibilityAction(named: "이전 앨범") { front = (current - 1 + count) % count }
+                // VoiceOver에는 앞 카드만 둔다. 뒤 카드는 눌러도 열리지 않고 앞으로 넘어와 헷갈린다.
+                // 뒤 앨범은 앞 카드의 "다음/이전 앨범" 동작으로 넘긴다.
+                .accessibilityHidden(item.index != 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -284,7 +289,7 @@ struct LibraryView: View {
 
     private func beginCreate() {
         // 무료로는 앨범을 몇 개까지만 만든다. 그 이상은 결제 화면을 연다.
-        guard pro.canCreateAlbum(currentCount: allAlbums.count) else {
+        guard pro.canCreateAlbum(among: allAlbums) else {
             paywall = .albumLimit
             return
         }
@@ -314,6 +319,9 @@ struct AlbumCard: View {
     let album: Album
     var frontness: CGFloat
 
+    /// 뒤 카드 이름 띠 높이. 큰 글자에서 잘리지 않게 글자 크기를 따라간다.
+    @ScaledMetric(relativeTo: .headline) private var bandHeight: CGFloat = 44
+
     private var count: Int { album.photoCount }
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 24, style: .continuous) }
 
@@ -328,7 +336,7 @@ struct AlbumCard: View {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.45), radius: 3, y: 1)
                 .padding(.horizontal, 16)
-                .frame(height: 44)
+                .frame(height: bandHeight)
                 .opacity(1 - frontness)
             }
             .overlay(alignment: .bottom) {

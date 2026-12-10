@@ -14,6 +14,7 @@ struct AutoClassifySection: View {
     @State private var reviewing: AutoSuggestion?
     @State private var paywall: ProPaywall.Reason?
     @State private var consent = false
+    @State private var settings = false
 
     var body: some View {
         let items = model.suggestions
@@ -25,19 +26,39 @@ struct AutoClassifySection: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     if peopleEnabled, !faces.isEmpty {
-                        NavigationLink { PeopleView() } label: {
-                            Label("인물", systemImage: "person.2")
-                        }
-                        .font(.subheadline)
-                        .accessibilityIdentifier("people-all")
+                        NavigationLink("모두 보기") { PeopleView() }
+                            .font(.subheadline)
+                            .accessibilityIdentifier("people-all")
+                    }
+                    // 켜 두었으면 찾은 사람이 없어도(분석 중이어도) 언제나 끄고 지울 수 있어야 한다.
+                    if peopleEnabled {
+                        Button("인물 설정", systemImage: "gearshape") { settings = true }
+                            .labelStyle(.iconOnly)
+                            .font(.subheadline)
+                            .padding(.leading, 8)
+                            .accessibilityIdentifier("people-settings")
                     }
                 }
-                if let progress = progressText {
-                    Text(progress)
+                if peopleEnabled, let p = indexer.progress {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: Double(p.done), total: Double(max(p.total, 1)))
+                            .accessibilityHidden(true)
+                        Text(PeopleProgress.text(done: p.done, total: p.total))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .accessibilityIdentifier("auto-progress")
+                    }
+                    .padding(.top, 4)
+                }
+                if peopleEnabled, !items.contains(where: \.asksWho), !faces.values.contains(where: { $0.albumID != nil }) {
+                    // 사람을 아직 못 찾았을 때 무엇을 기다리는지 알려 준다.
+                    Text(PeopleProgress.hint(isIndexing: indexer.progress != nil))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .accessibilityIdentifier("auto-progress")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 2)
+                        .accessibilityIdentifier("people-hint")
                 }
             }
             .padding(.horizontal, 20)
@@ -50,6 +71,20 @@ struct AutoClassifySection: View {
                     .buttonStyle(.plain)
                     .padding(.horizontal, 20)
                     .accessibilityIdentifier("people-enable")
+                }
+                if let merge = model.lastMerge {
+                    UndoBanner(message: "‘\(merge.title)’\(Josa.과와(merge.title)) 합쳤어요") {
+                        let context = context
+                        Task { await model.undoSamePerson(merge, context: context) }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 20)
+                    .task(id: merge.id) {
+                        // 실행 취소는 잠깐만 띄운다.
+                        try? await Task.sleep(for: .seconds(8))
+                        if !Task.isCancelled { withAnimation { model.clearLastMerge(merge) } }
+                    }
+                    .accessibilityIdentifier("same-person-undo")
                 }
                 if !items.isEmpty { cards(items) }
             }
@@ -64,6 +99,7 @@ struct AutoClassifySection: View {
         }
         .sheet(item: $paywall) { ProPaywall(reason: $0) }
         .sheet(isPresented: $consent) { PeopleConsentView() }
+        .sheet(isPresented: $settings) { PeopleSettingsView() }
         .task(id: "\(indexer.revision)#\(peopleEnabled)") { reloadPeople() }
         // 얼굴을 다 살펴봤을 때와, 합치기·이름 바꾸기처럼 사람이 바뀌었을 때 인물 앨범 제안을 새로 구한다.
         // 살펴보는 동안에는 묶음마다 바뀌므로 끝날 때 한 번만.
@@ -71,7 +107,12 @@ struct AutoClassifySection: View {
             if idle { refreshPeopleSuggestions() }
         }
         .onChange(of: indexer.revision) { _, _ in
-            if indexer.progress == nil { refreshPeopleSuggestions() }
+            if indexer.progress == nil {
+                refreshPeopleSuggestions()
+            } else if peopleEnabled {
+                // 수만 장이면 다 보기까지 몇 시간이 걸린다. 그동안 찾은 사람도 1분에 한 번씩 꺼내 놓는다.
+                model.refreshIfStale(container: context.container)
+            }
         }
     }
 
@@ -80,7 +121,6 @@ struct AutoClassifySection: View {
         switch item.source {
         case .person(let id): [faces[id]].compactMap { $0 }
         case .samePerson(let source, let target): [faces[source], faces[target]].compactMap { $0 }
-        default: []
         }
     }
 
@@ -95,12 +135,6 @@ struct AutoClassifySection: View {
 
     private func refreshPeopleSuggestions() {
         if peopleEnabled { model.refresh(container: context.container) }
-    }
-
-    /// 얼굴 찾기 진행.
-    private var progressText: String? {
-        guard peopleEnabled, let p = indexer.progress else { return nil }
-        return "얼굴 찾는 중 \(p.done.formatted())/\(p.total.formatted())"
     }
 
     private func reloadPeople() {
@@ -194,6 +228,8 @@ struct AutoSuggestionSheet: View {
     let face: PersonSummary?
 
     @State private var selected: Set<String>
+    /// VoiceOver가 사진마다 읽을 찍은 날.
+    @State private var dates: [String: Date] = [:]
     @State private var title: String
     @State private var applied = 0
     @FocusState private var naming: Bool
@@ -238,17 +274,26 @@ struct AutoSuggestionSheet: View {
                     Text("빼고 싶은 사진은 눌러서 선택을 풀어 주세요.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
+                    if isNew, !ProStore.shared.isPro {
+                        // 두 번째 사람에서 결제 화면을 보고 놀라지 않게, 무료 범위를 먼저 알려 준다.
+                        Label("한 사람의 앨범은 무료로 끝까지 만들 수 있어요. 두 번째 사람부터는 Folio Pro예요.", systemImage: "gift")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                            .accessibilityIdentifier("auto-free-note")
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 12)
 
                 LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(suggestion.assetIDs, id: \.self) { id in
-                        cell(id, isOn: selected.contains(id))
+                    ForEach(Array(suggestion.assetIDs.enumerated()), id: \.element) { index, id in
+                        cell(id, index: index, isOn: selected.contains(id))
                     }
                 }
             }
+            .task { dates = PhotoLibrary.creationDates(for: suggestion.assetIDs) }
             .navigationTitle(isNew ? "인물 앨범 만들기" : "새 사진 채우기")
             .navigationBarTitleDisplayMode(.inline)
             // 이름 없는 사람이면 바로 이름을 적게 한다.
@@ -273,7 +318,7 @@ struct AutoSuggestionSheet: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity, minHeight: 36)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.prominent)
                 .buttonBorderShape(.capsule)
                 .disabled(selected.isEmpty || name.isEmpty)
                 .padding(.horizontal, 20)
@@ -292,7 +337,7 @@ struct AutoSuggestionSheet: View {
         return "‘\(title)’에 \(selected.count.formatted())장 넣기"
     }
 
-    private func cell(_ id: String, isOn: Bool) -> some View {
+    private func cell(_ id: String, index: Int, isOn: Bool) -> some View {
         let traits: AccessibilityTraits = isOn ? .isSelected : []
         return Button {
             if isOn { selected.remove(id) } else { selected.insert(id) }
@@ -310,14 +355,15 @@ struct AutoSuggestionSheet: View {
                 }
         }
         .buttonStyle(PressableStyle(scale: 0.96))
-        .accessibilityLabel(Text("제안 사진"))
+        .accessibilityLabel(Text(verbatim: SpokenPhoto.label("사진 \(index + 1)", date: dates[id])))
         .accessibilityAddTraits(traits)
     }
 
     private func apply() {
         let ids = suggestion.assetIDs.filter(selected.contains)
         let (suggestion, name, context) = (suggestion, name, context)
-        Task { await model.apply(suggestion, title: name, assetIDs: ids, context: context) }
+        // 만든 앨범(Sendable 아님)을 작업 밖으로 내보내지 않는다.
+        Task { _ = await model.apply(suggestion, title: name, assetIDs: ids, context: context) }
         applied += 1
         dismiss()
     }
@@ -334,6 +380,7 @@ struct SamePersonSheet: View {
     @State private var target: PersonSummary?
     @State private var source: PersonSummary?
     @State private var answered = 0
+    @State private var dates: [String: Date] = [:]
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
@@ -352,7 +399,7 @@ struct SamePersonSheet: View {
                     Text("‘\(suggestion.title)’ 앨범의 사람과 같은 사람인가요?")
                         .font(.title3.bold())
                         .multilineTextAlignment(.center)
-                    Text("같은 사람이면 한 사람으로 합치고, 사진 \(suggestion.assetIDs.count.formatted())장을 ‘\(suggestion.title)’에 넣어요.")
+                    Text("같은 사람이면 한 사람으로 합치고, 사진 \(suggestion.assetIDs.count.formatted())장을 ‘\(suggestion.title)’에 넣어요. 합친 뒤에도 바로 되돌릴 수 있어요.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -361,12 +408,13 @@ struct SamePersonSheet: View {
                 .padding(.bottom, 16)
 
                 LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(suggestion.assetIDs, id: \.self) { id in
+                    ForEach(Array(suggestion.assetIDs.enumerated()), id: \.element) { index, id in
                         AssetImage(id: id, pixels: 320)
                             .aspectRatio(1, contentMode: .fit)
-                            .accessibilityLabel(Text("이 사람의 사진"))
+                            .accessibilityLabel(Text(verbatim: SpokenPhoto.label("이 사람의 사진 \(index + 1)", date: dates[id])))
                     }
                 }
+                .task { dates = PhotoLibrary.creationDates(for: suggestion.assetIDs) }
             }
             .navigationTitle("같은 사람인가요?")
             .navigationBarTitleDisplayMode(.inline)
@@ -392,7 +440,8 @@ struct SamePersonSheet: View {
                     } label: {
                         Text("같은 사람이에요").font(.headline).frame(maxWidth: .infinity, minHeight: 36)
                     }
-                    .buttonStyle(.borderedProminent)
+                    // 두 답을 같은 무게로 둔다. 닮은 아이를 잘못 합치지 않도록 강조 버튼으로 손을 이끌지 않는다.
+                    .buttonStyle(.bordered)
                     .accessibilityIdentifier("same-person-yes")
                 }
                 .buttonBorderShape(.capsule)

@@ -36,8 +36,37 @@ final class Onboarding: ObservableObject {
 struct OnboardingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var working = false
+    /// 사진 권한을 거부했다. 그냥 닫으면 빈 화면만 남으므로 이유와 설정 열기를 보여 준다.
+    @State private var denied = false
 
     var body: some View {
+        if denied { deniedView } else { introView }
+    }
+
+    private var deniedView: some View {
+        VStack(spacing: 0) {
+            ContentUnavailableView {
+                Label("사진 접근이 필요해요", systemImage: "photo.badge.exclamationmark")
+            } description: {
+                Text("Folio는 사진 보관함의 사진으로 사람별 앨범을 만들어요. 설정에서 사진 접근을 허용하면 바로 시작할 수 있어요. 사진은 이 iPhone 밖으로 보내지 않아요.")
+            }
+            VStack(spacing: 10) {
+                Button { PhotoAccess.openSettings() } label: {
+                    Text("설정 열기").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.prominent)
+                .buttonBorderShape(.capsule)
+                .accessibilityIdentifier("onboarding-open-settings")
+                Button("나중에 하기") { dismiss() }
+                    .frame(maxWidth: .infinity, minHeight: 30)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 12)
+        }
+        .interactiveDismissDisabled()
+    }
+
+    private var introView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 Image(systemName: "person.2.crop.square.stack.fill")
@@ -50,9 +79,9 @@ struct OnboardingView: View {
                     .font(.largeTitle.bold())
                     .accessibilityIdentifier("onboarding-title")
                 point("face.smiling", "얼굴로 찾아요", "사진 속 얼굴을 보고 같은 사람이 나온 사진을 모아요.")
-                point("character.cursor.ibeam", "이름을 붙이면 앨범이 돼요", "‘누구예요?’에 이름을 적으면 그 사람의 앨범이 생겨요.")
+                point("character.cursor.ibeam", "이름을 붙이면 앨범이 돼요", "‘누구예요?’에 이름을 적으면 그 사람의 앨범이 생겨요. 한 사람의 앨범은 무료로 끝까지 만들 수 있어요.")
                 point("arrow.triangle.2.circlepath", "새 사진도 이어서 채워요", "그 사람의 새 사진이 생기면 앨범에 넣을지 물어봐요.")
-                point("iphone", "이 iPhone 안에서만 분석해요", "얼굴 분석은 기기 안에서만 하고, 사진과 얼굴 데이터는 밖으로 보내지 않아요. iCloud에만 있는 사진은 Wi‑Fi에서 분석할 크기로만 받아 봐요. 인물 설정에서 언제든 끄고 지울 수 있어요.")
+                point("iphone", "이 iPhone 안에서만 분석해요", "얼굴 분석은 기기 안에서만 하고, 사진과 얼굴 데이터는 밖으로 보내지 않아요. iCloud에만 있는 사진은 Wi‑Fi에서 분석할 크기로만 받아 봐요. 홈 오른쪽 위 설정에서 언제든 끄고 지울 수 있어요.")
             }
             .padding(.horizontal, 28)
             .padding(.bottom, 24)
@@ -62,7 +91,7 @@ struct OnboardingView: View {
                 Button { start(findPeople: true) } label: {
                     Text("시작하기").font(.headline).frame(maxWidth: .infinity, minHeight: 34)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.prominent)
                 .buttonBorderShape(.capsule)
                 .accessibilityIdentifier("onboarding-start")
                 Button("인물 찾기 없이 시작하기") { start(findPeople: false) }
@@ -102,7 +131,12 @@ struct OnboardingView: View {
                 PeopleSettings.isEnabled = true
             }
             Onboarding.shared.finish()
-            dismiss()
+            if status == .denied || status == .restricted {
+                working = false
+                denied = true
+            } else {
+                dismiss()
+            }
         }
     }
 }

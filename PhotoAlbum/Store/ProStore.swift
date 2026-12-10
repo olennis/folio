@@ -12,7 +12,8 @@ final class ProStore: ObservableObject {
 
     /// App Store Connect의 상품 ID와 같아야 한다.
     nonisolated static let productID = "folio.pro"
-    /// 무료로 만들 수 있는 앨범 수. 이미 더 많이 가진 앨범은 그대로 쓸 수 있다.
+    /// 무료로 만들 수 있는 앨범 수. 사람과 이어진 인물 앨범은 세지 않는다(무료 인물 1명은 이 한도와 따로).
+    /// 이미 더 많이 가진 앨범은 그대로 쓸 수 있다.
     nonisolated static let freeAlbumLimit = 5
     /// 무료로 인물 앨범을 이어 둘 수 있는 사람 수. 한 사람으로 흐름 전체(찾기·이름·채우기)를 써 보게 한다.
     nonisolated static let freePersonLimit = 1
@@ -23,6 +24,15 @@ final class ProStore: ObservableObject {
 
     enum PurchaseOutcome: Equatable {
         case purchased, cancelled, pending, failed(String)
+    }
+
+    enum RestoreOutcome: Equatable {
+        /// Pro를 찾아 열었다.
+        case restored
+        /// App Store와 맞췄지만 이 계정에 산 기록이 없다.
+        case notFound
+        /// App Store에 닿지 못했다(로그인 취소, 네트워크).
+        case failed
     }
 
     @Published private(set) var isPro: Bool
@@ -86,6 +96,17 @@ final class ProStore: ObservableObject {
         isPro || currentCount < Self.freeAlbumLimit
     }
 
+    /// 앨범 한도에 세는 앨범 수. 사람과 이어진 인물 앨범은 뺀다.
+    nonisolated static func countedAlbums(_ albumIDs: [UUID], linkedPersonAlbums: Set<UUID>) -> Int {
+        albumIDs.reduce(0) { $0 + (linkedPersonAlbums.contains($1) ? 0 : 1) }
+    }
+
+    /// 지금 앨범들로 새 앨범을 더 만들 수 있는지.
+    func canCreateAlbum(among albums: [Album]) -> Bool {
+        isPro || canCreateAlbum(currentCount: Self.countedAlbums(albums.map(\.id),
+                                                                 linkedPersonAlbums: PeopleIndexer.shared.linkedAlbumIDs()))
+    }
+
     /// 사람을 인물 앨범과 새로 이을 수 있는지. `linkedCount`는 지금 앨범과 이어진 사람 수.
     func canLinkPerson(alreadyLinked: Bool, linkedCount: Int) -> Bool {
         isPro || alreadyLinked || linkedCount < Self.freePersonLimit
@@ -134,7 +155,7 @@ final class ProStore: ObservableObject {
     }
 
     func purchase() async -> PurchaseOutcome {
-        guard let product else { return .failed("상품 정보를 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.") }
+        guard let product else { return .failed("상품 정보를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.") }
         isWorking = true
         defer { isWorking = false }
         do {
@@ -144,15 +165,16 @@ final class ProStore: ObservableObject {
                 defaults.set(Date.now, forKey: Self.verifiedAtKey)
                 setPro(transaction.revocationDate == nil)
                 return .purchased
-            case .success(.unverified):
-                return .failed("구매를 확인하지 못했습니다. 구매 복원을 눌러 다시 확인해 주세요.")
+            case .success(.unverified(let transaction, _)):
+                await transaction.finish()
+                return .failed("구매를 확인하지 못했어요. 구매 복원을 눌러 다시 확인해 주세요.")
             case .userCancelled:
                 return .cancelled
             case .pending:
                 // 보호자 승인(구매 요청) 같은 경우. 승인되면 `Transaction.updates`로 들어온다.
                 return .pending
             @unknown default:
-                return .failed("구매를 마치지 못했습니다.")
+                return .failed("구매를 마치지 못했어요.")
             }
         } catch {
             return .failed(error.localizedDescription)
@@ -162,19 +184,46 @@ final class ProStore: ObservableObject {
     /// 구매 복원. App Store와 거래 기록을 맞춘 뒤 권리를 다시 확인한다.
     @discardableResult
     func restore() async -> Bool {
+        await restoreOutcome() == .restored
+    }
+
+    /// 구매 복원. 못 찾은 것과 App Store에 닿지 못한 것을 나눠 알려 준다.
+    func restoreOutcome() async -> RestoreOutcome {
         isWorking = true
         defer { isWorking = false }
-        try? await AppStore.sync()
+        var synced = true
+        do {
+            try await AppStore.sync()
+        } catch {
+            synced = false
+            Log.pro.error("구매 복원 동기화 실패: \(String(describing: error), privacy: .public)")
+        }
         await refresh()
-        return isPro
+        if isPro { return .restored }
+        return synced ? .notFound : .failed
+    }
+
+    /// 복원 결과를 사용자에게 보여 줄 문장.
+    func restoreMessage() async -> String {
+        switch await restoreOutcome() {
+        case .restored: "Folio Pro를 다시 열었어요."
+        case .notFound: "이 Apple 계정으로 산 Folio Pro를 찾지 못했어요."
+        case .failed: "App Store에 연결하지 못했어요. 인터넷 연결과 Apple 계정 로그인을 확인한 뒤 다시 시도해 주세요."
+        }
     }
 
     private func apply(_ result: VerificationResult<StoreKit.Transaction>) async {
-        guard case .verified(let transaction) = result else { return }
-        if transaction.productID == productID {
-            setPro(transaction.revocationDate == nil)
+        switch result {
+        case .verified(let transaction):
+            if transaction.productID == productID {
+                setPro(transaction.revocationDate == nil)
+            }
+            await transaction.finish()
+        case .unverified(let transaction, let error):
+            // 권리는 주지 않는다. 끝내지 않으면 실행할 때마다 다시 들어오므로 기록만 남기고 끝낸다.
+            Log.pro.error("검증되지 않은 거래: \(String(describing: error), privacy: .public)")
+            await transaction.finish()
         }
-        await transaction.finish()
     }
 
     private func setPro(_ value: Bool) {

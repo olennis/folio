@@ -23,6 +23,9 @@ struct PhotoAlbumApp: App {
     init() {
         // 얼굴 분석을 충전 중에 이어서 하는 백그라운드 작업. 앱이 뜰 때 한 번 등록해야 한다.
         PeopleIndexer.registerBackgroundTask()
+        // 거래 소식(구매 요청 승인, 다른 기기 구매, 환불)은 앱이 뜨자마자 듣는다. 첫 화면을 기다리면 놓칠 수 있다.
+        // 단위 테스트가 앱을 호스트로 띄울 때는 듣지 않는다(테스트의 StoreKit 세션과 부딪힌다).
+        if NSClassFromString("XCTestCase") == nil { ProStore.shared.start() }
         #if DEBUG
         PeopleIndexer.resetIfRequested()
         #endif
@@ -47,7 +50,8 @@ struct PhotoAlbumApp: App {
         AlbumStore(context: container.mainContext).refreshMissingStats()
         // 단위 테스트가 앱을 호스트로 띄울 때는 권한을 묻지 않는다.
         guard NSClassFromString("XCTestCase") == nil else { return }
-        ProStore.shared.start()
+        // 지운 인물 앨범의 사람은 무료 한도에 세지 않는다(얼굴 저장소만으로는 앨범이 지워졌는지 모른다).
+        PeopleIndexer.shared.albumContainer = container
         // 처음 켠 사람은 안내를 본 뒤에 사진 권한을 묻는다(안내의 "시작하기"가 묻는다).
         if Onboarding.isNeeded { await Onboarding.shared.waitUntilDone() }
         await PhotoAccess.shared.requestIfNeeded()
@@ -71,9 +75,9 @@ struct StoreErrorView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label("앨범 정보를 열지 못했습니다", systemImage: "exclamationmark.triangle")
+            Label("앨범 정보를 열지 못했어요", systemImage: "exclamationmark.triangle")
         } description: {
-            Text("앱을 최신 버전으로 업데이트한 뒤 다시 열어 주세요. 사진 보관함의 사진은 그대로입니다.")
+            Text("앱을 최신 버전으로 업데이트한 뒤 다시 열어 주세요. 사진 보관함의 사진은 그대로예요.")
         } actions: {
             ShareLink(item: String(describing: error)) {
                 Text("오류 내용 보내기")

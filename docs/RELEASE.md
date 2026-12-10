@@ -33,10 +33,11 @@ App Store에 1.0을 올리기까지 남은 일. 끝낸 항목은 아래 "끝낸 
 - [ ] **첫 버전과 함께 심사 제출**: 처음 만든 인앱 결제 상품은 앱 버전 심사에 함께 붙여 낸다.
 - [ ] **샌드박스 테스터로 실기기 구매·복원 확인**(App Store Connect → 사용자 및 액세스 → 샌드박스).
 
-무료와 Pro의 경계(바꾸려면 `ProStore.freeAlbumLimit`과 각 화면):
-- 무료: 앨범 5개까지(이미 더 가진 앨범은 그대로 씀), 나머지 기능 전부.
-- Pro: 앨범 무제한, 앨범 선택 시트의 "추천", 홈의 "추천 앨범"(몇 년 전 오늘, 자주 보는 인물),
-  정리 탭의 "자동 분류"(인물 앨범 제안. `PhotoAlbum/AutoClassify/`).
+무료와 Pro의 경계(바꾸려면 `ProStore.freePersonLimit`·`ProStore.freeAlbumLimit`과 각 화면, 2026-12-10 기준):
+- 무료: 인물 찾기와 인물 앨범 **1명**(그 사람의 앨범은 새 사진까지 끝까지 채움), 직접 만드는 앨범 **5개**까지.
+  인물 앨범은 앨범 수에 세지 않는다(`ProStore.countedAlbums`). 인물 앨범을 지우면 그 1명 자리가 다시 빈다.
+  이미 한도보다 많이 가진 앨범은 그대로 쓴다. 나머지 기능(앨범·정리·검색·뷰어)은 전부 무료.
+- Pro: 인물 앨범 사람 수 무제한, 앨범 무제한, 사람별 지난 오늘(홈의 "N년 전 오늘"), 앨범 선택 시트의 "추천",
   비밀 앨범(앨범 메뉴의 "앨범 잠그기". `PhotoAlbum/Models/SecretLock.swift`): 열 때 Face ID(안 되면 기기 암호)를 묻고,
   앱을 떠나면 다시 잠긴다. 잠긴 앨범은 표지를 가리고 홈·추천·미니 바에 나오지 않는다.
   Pro가 사라져도 이미 잠근 앨범은 잠긴 채로 두고, 열거나 풀 수는 있다. 기기 암호가 없으면 갇히지 않게 그냥 연다.
@@ -48,7 +49,8 @@ Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → R
 
 ### A-4. 인물(얼굴로 같은 사람 찾기) — 실기기에서 확인할 것
 
-Pro 기능이다. 처음 켤 때 동의 화면을 띄우고, 인물 설정에서 끄면 얼굴 데이터(`people.store`)를 모두 지운다.
+무료로 1명, Pro는 제한 없이 쓴다. 처음 켤 때 동의 화면을 띄우고, 설정 → 인물 찾기에서 끄면 얼굴 데이터를 모두 지운다.
+얼굴 데이터는 `Application Support/People/`에 두고 iCloud·기기 백업에서 뺀다(`FaceStoreContainer.prepareFolder`).
 모델은 dlib `dlib_face_recognition_resnet_model_v1`(퍼블릭 도메인)을 Core ML로 옮긴 것이다(`tools/model-conversion/README.md`).
 
 - [x] **Vision 랜드마크 정확도**(iPhone 15 Pro): LFW 250장을 앱 경로(Vision → 정렬 → Core ML)로 돌리면 놓친 얼굴 0장,
@@ -64,18 +66,20 @@ Pro 기능이다. 처음 켤 때 동의 화면을 띄우고, 인물 설정에서
   다시 재려면 DEBUG 빌드를 `-peopleBenchmark 1000`으로 켠다(`-peopleExport YES`면 얼굴 이미지·특징값도 Documents에 남긴다).
 - [x] **백그라운드 GPU**: 백그라운드에서는 iOS가 GPU를 막아 Core ML이 망가진 값을 오류 없이 돌려줬다. Neural Engine·CPU만 쓰고,
   값이 이상하면 그 사진을 "본 사진"으로 남기지 않아 다음에 다시 본다.
-- [ ] **백그라운드 작업**: 충전 중 `BGProcessingTask`(`dev.dh.sajincheop.people-index`)로 이어 가는지.
-  Xcode 디버거에서 `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.dh.sajincheop.people-index"]`로 바로 띄워 볼 수 있다.
-- 개인정보: 얼굴 상자·임베딩(숫자 128개)·이름은 앱 지원 폴더의 `people.store`에만 둔다. 서버로 보내지 않는다.
+- [ ] **백그라운드 작업**: 충전 중 `BGProcessingTask`(`<번들 ID>.people-index`)로 이어 가는지. 작업 ID는 번들 ID를 따라가므로
+  (`Info.plist`의 `$(PRODUCT_BUNDLE_IDENTIFIER).people-index`) 번들 ID를 바꿔도 따로 고칠 곳이 없다.
+  Xcode 디버거에서 `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<번들 ID>.people-index"]`로 바로 띄워 볼 수 있다
+  (지금 번들 ID면 `dev.dh.sajincheop.people-index`). 시간이 다 되면 바로 멈추고 남은 사진이 있으면 다시 맡기는지도 본다.
+- 개인정보: 얼굴 상자·임베딩(숫자 128개)·이름은 `Application Support/People/people.store`에만 두고 백업에서 뺀다. 서버로 보내지 않는다.
   사진 접근 권한 문구에 적었고, 개인정보 처리방침에도 적는다. 개인정보 라벨은 그대로 "데이터를 수집하지 않음".
-- 오픈소스 고지: 인물 설정 화면에 dlib 모델 출처(퍼블릭 도메인)를 적었다.
+- 오픈소스 고지: 설정 → 오픈소스 고지와 인물 설정 화면에 dlib 모델 출처(퍼블릭 도메인)를 적었다.
 
 ### B. 출시 전 보강
 
-- [ ] **최소 iOS 버전 정하기** (지금 iOS 17.0)
-  - 확인은 iOS 26.5 시뮬레이터에서만 했다.
-  - iOS 17·18에서는 다른 코드로 도는 부분이 있다: 줌 전환(iOS 18+), 탭 바 검색 역할(18+), 미니 바(26.1 미만은 직접 띄움), 지명 찾기(26 미만은 `CLGeocoder`), Liquid Glass(26+).
-  - 그 버전 시뮬레이터를 받아 시험하거나(Xcode → Settings → Components), 최소 버전을 iOS 18로 올리는 것을 권한다.
+- [x] **최소 iOS 버전**: iOS 18.0으로 올렸다(2026-12-10). iOS 17 전용 분기는 지웠다.
+- [ ] **iOS 18 실행 확인**: 확인은 iOS 26.5 시뮬레이터에서만 했다. iOS 18·26.0에서는 다른 코드로 도는 부분이 있다:
+  미니 바(26.1 미만은 직접 띄움), 지명 찾기(26 미만은 `CLGeocoder`), Liquid Glass(26+).
+  Xcode → Settings → Components에서 iOS 18 시뮬레이터를 받아 단위·UI 테스트를 한 번 돌린다.
 - [ ] **사진 아주 많이 넣기**: 한 번에 3,000장을 앨범에 넣으면 시뮬레이터에서 약 0.75초 동안 화면이 멈춘다.
   정리 탭에서 "전체 선택"으로 큰 묶음을 넣는 경우가 잦으면 백그라운드로 옮기고 진행 표시를 붙인다.
 - [ ] **지명 기능 끄기 설정**(선택): 지금은 촬영 좌표를 Apple 지도 서비스로 보내 지명을 받는다(권한 문구와 개인정보 처리방침에 적음).
@@ -90,17 +94,27 @@ Pro 기능이다. 처음 켤 때 동의 화면을 띄우고, 인물 설정에서
   시뮬레이터 사진 6장이 모두 예시 앨범에 들어 있어 볼 수 없었다. 기기나 사진을 더 넣은 시뮬레이터에서 확인한다.
 - [ ] **접근성과 화면 모드**: 다크 모드 전체 화면, 큰 글자(Dynamic Type 최대), VoiceOver로 앨범 만들고 사진 넣기.
 - [ ] **TestFlight**: 내부 테스터로 며칠 써 보기.
+  - 업로드할 때마다 빌드 번호(`CURRENT_PROJECT_VERSION`, 지금 1)를 올려야 한다. 버전(`MARKETING_VERSION`)은 1.0 그대로.
+    Xcode → PhotoAlbum 타깃 → General → Build에서 올리거나, 터미널에서
+    `sed -i '' 's/CURRENT_PROJECT_VERSION = 1;/CURRENT_PROJECT_VERSION = 2;/' PhotoAlbum.xcodeproj/project.pbxproj`(모든 타깃이 같이 오른다).
 
 ### D. App Store Connect 등록
 
 - [ ] **스크린샷**: 6.9인치(iPhone 16/17 Pro Max, 1320×2868) 필수. 지금 캡처(`mockup/screenshots/`)는 6.3인치다.
   - Xcode에서 Pro Max 시뮬레이터를 받아 다시 찍는다.
   - 시뮬레이터 예시 사진은 Apple 사진이므로 홍보용으로는 직접 찍은 사진을 쓴다.
-- [ ] **개인정보 처리방침 URL**과 **지원 URL**: 모든 앱에 필수. 저장소에 GitHub Pages로 올리면 된다.
-  처리방침에 적을 내용: 사진과 앨범 정보는 기기 안에만 저장, 개발자가 모으는 데이터 없음, 지명 표시를 위해 촬영 좌표를 Apple 지도 서비스에 보냄.
+- [ ] **개인정보 처리방침 URL**과 **지원 URL**: 모든 앱에 필수.
+  처리방침 본문은 `PhotoAlbum/Settings/PrivacyPolicy.md`에 있다(앱 안 설정 → 개인정보 처리방침이 같은 파일을 보여 준다).
+  이 파일을 GitHub Pages 등에 올리고, 받은 주소를 App Store Connect와 `AppLinks.privacyPolicy`(`SettingsView.swift`)에 넣는다.
+  지원 URL(또는 지원 이메일)을 정하면 `AppLinks.support`에 넣는다. 넣으면 설정에 "문의하기"가 나타난다.
 - [ ] **앱 정보**: 부제, 설명, 키워드, 카테고리(사진 및 비디오), 연령 등급 설문.
 - [ ] **개인정보 라벨**: "데이터를 수집하지 않음"(`PrivacyInfo.xcprivacy`와 같게).
-- [ ] **심사 메모**: 사진 권한이 필요하다는 점, 처음 쓰는 방법(보관함에서 + → 앨범 만들기 → 사진 추가).
+- [ ] **심사 메모**(초안):
+  - 사진 권한이 필요하다. 얼굴 분석은 기기 안(Vision + Core ML)에서만 하고 아무것도 서버로 보내지 않는다.
+  - 처음 켜면 안내 → 사진 권한 → 인물 찾기 동의. 같은 사람의 얼굴이 나온 사진이 10장 이상 있어야 그 사람의
+    인물 앨범 제안이 뜬다(`AutoClassifier.Thresholds.personMinimum`). 분석은 앱을 켜 둔 동안과 충전 중 백그라운드에서 한다(장당 약 0.1초).
+  - 인물 제안에서 "누구예요?"에 이름을 적으면 인물 앨범이 생긴다. 두 번째 사람부터, 그리고 앨범 6개째부터 Folio Pro 결제 화면이 뜬다.
+  - 심사용 기기에 얼굴 사진이 적을 수 있으니 흐름을 찍은 짧은 영상을 함께 낸다.
 
 ## 끝낸 일
 

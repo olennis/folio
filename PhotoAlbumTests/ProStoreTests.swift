@@ -109,3 +109,15 @@ final class ProStoreTests: XCTestCase {
         XCTAssertFalse(store.canCreateAlbum(currentCount: 12))
     }
 }
+
+/// 무료 앨범 한도는 손으로 만드는 앨범만 센다. 사람과 이어진 인물 앨범(무료 1명)은 따로다.
+final class AlbumLimitTests: XCTestCase {
+    func testLinkedPersonAlbumsAreNotCountedTowardTheAlbumLimit() {
+        let person = UUID()
+        let others = (0..<ProStore.freeAlbumLimit).map { _ in UUID() }
+        XCTAssertEqual(ProStore.countedAlbums(others + [person], linkedPersonAlbums: [person]), ProStore.freeAlbumLimit)
+        XCTAssertEqual(ProStore.countedAlbums([person], linkedPersonAlbums: [person]), 0,
+                       "인물 앨범 하나만 있으면 일반 앨범을 \(ProStore.freeAlbumLimit)개 더 만들 수 있다")
+        XCTAssertEqual(ProStore.countedAlbums(others, linkedPersonAlbums: []), others.count)
+    }
+}

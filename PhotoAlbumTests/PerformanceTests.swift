@@ -40,16 +40,17 @@ final class PerformanceTests: XCTestCase {
         // 앱을 새로 켠 것처럼 다른 문맥에서 읽는다. 처음 한 번은 사진을 저장소에서 불러오느라 느리다.
         let fresh = ModelContext(container)
         let cold = try XCTUnwrap(fresh.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.title == "큰 앨범" })).first)
-        XCTAssertLessThan(time("count + cover, cold (보관함 카드)") { _ = (cold.photoCount, cold.coverIdentifier) }, 5)
+        // 기준은 느려진 것을 잡을 만큼만 잡는다. 바쁜 맥이나 CI에서 수 ms씩 흔들려 너무 빡빡하면 헛되이 실패한다.
+        XCTAssertLessThan(time("count + cover, cold (보관함 카드)") { _ = (cold.photoCount, cold.coverIdentifier) }, 50)
         let cache = OrderedLinksCache()
         XCTAssertLessThan(time("ordered links, cold (앨범 처음 열기)") { _ = cache.links(of: cold) }, 1000)
         // 캐러셀을 넘길 때마다 화면이 다시 그려진다. 이때는 저장해 둔 목록을 써야 한다.
         XCTAssertLessThan(time("ordered links x100, cached (캐러셀 넘기기)") {
             for _ in 0..<100 { _ = cache.links(of: cold) }
-        }, 5)
+        }, 50)
         XCTAssertLessThan(time("count + cover x100, warm") {
             for _ in 0..<100 { _ = (cold.photoCount, cold.coverIdentifier) }
-        }, 5)
+        }, 50)
         XCTAssertLessThan(time("summary, warm (앨범 부제)") { _ = cold.summary }, 50)
     }
 

@@ -37,7 +37,7 @@ struct CoverPickerSheet: View {
             }
             .overlay {
                 if links.isEmpty {
-                    ContentUnavailableView("사진이 없습니다", systemImage: "photo.on.rectangle",
+                    ContentUnavailableView("사진이 없어요", systemImage: "photo.on.rectangle",
                                            description: Text("앨범에 사진을 넣으면 그중 하나를 표지로 고를 수 있어요."))
                 }
             }
@@ -70,8 +70,9 @@ struct CoverPickerSheet: View {
                 }
         }
         .buttonStyle(PressableStyle(scale: 0.96))
-        .accessibilityLabel(Text(verbatim: "표지 사진 \(index + 1)"))
+        .accessibilityLabel(Text(verbatim: SpokenPhoto.label("표지 사진 \(index + 1)", photo: link.photo)))
         .accessibilityAddTraits(traits)
+        .accessibilityIdentifier("cover-photo-\(index + 1)")
     }
 
     /// 표지를 바꾸고 닫는다. nil이면 직접 고른 표지를 지우고 첫 사진으로 돌아간다.

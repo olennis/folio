@@ -21,7 +21,7 @@ struct PeopleView: View {
     var body: some View {
         let groups = people.splitByFrequency
         ScrollView {
-            if access.status == .limited { LimitedAccessBanner().padding(.horizontal, 20) }
+            AccessBanner()
             grid(groups.main)
             if !groups.others.isEmpty {
                 Button {
@@ -122,7 +122,7 @@ struct PeopleView: View {
                     .font(.headline)
                     .frame(maxWidth: .infinity, minHeight: 28)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.prominent)
             .disabled(selected.count < 2)
             .accessibilityIdentifier("people-merge-selected")
             let hide = chosen.contains { !$0.isHidden }
@@ -247,7 +247,7 @@ struct PersonDetailView: View {
                 Button(role: .destructive) { excludeSelected() } label: {
                     Text("이 사람 아님 (\(selected.count)장)").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.prominent)
                 .buttonBorderShape(.capsule)
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
@@ -520,30 +520,8 @@ struct MergePeopleSheet: View {
 
     private var question: String {
         guard let target else { return "" }
-        if choosingKeeper { return "\(sources.count)명을 ‘\(target.displayName)’(으)로 합칠까요?" }
-        return "‘\(sources[0].displayName)’을 ‘\(target.displayName)’에 합칠까요?"
-    }
-}
-
-/// 사진 접근이 "일부만 허용"이면 찾지 못한 사람이 있을 수 있음을 알리고 다시 고르게 한다.
-struct LimitedAccessBanner: View {
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            Text("일부 사진만 허용되어 있어요. 허용한 사진에서만 사람을 찾아요.")
-                .font(.footnote)
-            Spacer(minLength: 0)
-            Button("다시 고르기") {
-                guard let root = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first
-                else { return }
-                var top = root
-                while let next = top.presentedViewController { top = next }
-                PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: top)
-            }
-            .font(.footnote.weight(.semibold))
-            .accessibilityIdentifier("people-reselect")
-        }
-        .padding(12)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        if choosingKeeper { return "\(sources.count)명을 ‘\(target.displayName)’\(Josa.으로로(target.displayName)) 합칠까요?" }
+        guard let source = sources.first else { return "" }
+        return "‘\(source.displayName)’\(Josa.을를(source.displayName)) ‘\(target.displayName)’에 합칠까요?"
     }
 }

@@ -36,9 +36,18 @@ enum PhotoMetadata {
             }
             if photo.takenAt == nil { photo.takenAt = asset.creationDate }
         }
+        fillCloudIdentifiers(byID)
         for photo in pending { photo.locationChecked = true }
         refreshAlbums(of: pending)
         try? context.save()
+    }
+
+    /// iCloud 사진이면 기기 간 식별자를 적어 둔다. 위치를 처음 확인할 때 한 번만 묻는다.
+    private static func fillCloudIdentifiers(_ byID: [String: Photo]) {
+        let mappings = PHPhotoLibrary.shared().cloudIdentifierMappings(forLocalIdentifiers: Array(byID.keys))
+        for (localID, result) in mappings {
+            if case .success(let cloud) = result { byID[localID]?.cloudIdentifier = cloud.stringValue }
+        }
     }
 
     /// 날짜·지명이 바뀐 사진이 든 앨범의 부제를 다시 센다.

@@ -122,21 +122,20 @@ struct FaceThumbnail: View {
             .accessibilityHidden(true)
     }
 
-    private static let cache = NSCache<NSString, UIImage>()
+    private static let cache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.totalCostLimit = 30 * 1024 * 1024
+        return cache
+    }()
 
     private static func load(_ assetID: String?, _ box: CGRect?) async -> UIImage? {
         guard let assetID, let box else { return nil }
         let key = "\(assetID)#\(box)" as NSString
         if let cached = cache.object(forKey: key) { return cached }
+        // 비동기 요청이라 iCloud 원본을 받는 동안 스레드를 잡아 두지 않는다.
+        guard let photo = await requestImage(assetID) else { return nil }
         let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
-            guard let asset = PhotoLibrary.asset(assetID) else { return nil }
-            let options = PHImageRequestOptions()
-            options.isSynchronous = true
-            options.deliveryMode = .highQualityFormat
-            options.isNetworkAccessAllowed = true
-            var result: UIImage?
-            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 800, height: 800), contentMode: .aspectFit, options: options) { image, _ in result = image }
-            guard let result, let cg = PhotoKitFaceSource.upright(result) else { return nil }
+            guard let cg = PhotoKitFaceSource.upright(photo) else { return nil }
             // 얼굴 상자를 넉넉히 키워 정사각형으로 자른다.
             let w = CGFloat(cg.width), h = CGFloat(cg.height)
             let side = max(box.width * w, box.height * h) * 1.6
@@ -145,7 +144,21 @@ struct FaceThumbnail: View {
                 .intersection(CGRect(x: 0, y: 0, width: w, height: h))
             return cg.cropping(to: crop).map { UIImage(cgImage: $0) }
         }.value
-        if let image { cache.setObject(image, forKey: key) }
+        if let image { cache.setObject(image, forKey: key, cost: image.byteCost) }
         return image
+    }
+
+    /// 고화질 한 장을 비동기로 받는다(`highQualityFormat`이라 결과는 한 번만 온다).
+    private static func requestImage(_ assetID: String) async -> UIImage? {
+        guard let asset = PhotoLibrary.asset(assetID) else { return nil }
+        let options = PHImageRequestOptions()
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        return await withCheckedContinuation { continuation in
+            PHImageManager.default().requestImage(for: asset, targetSize: CGSize(width: 800, height: 800),
+                                                  contentMode: .aspectFit, options: options) { image, _ in
+                continuation.resume(returning: image)
+            }
+        }
     }
 }

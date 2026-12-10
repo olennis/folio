@@ -95,6 +95,9 @@ struct SecretGate: View {
     @ObservedObject private var lock = SecretLock.shared
     @Environment(\.scenePhase) private var scenePhase
     @State private var failed = false
+    /// 백그라운드에 다녀왔는지. Face ID 창이 뜨고 닫힐 때도 앱이 잠깐 비활성이 되므로, 그때가 아니라
+    /// 정말 앱을 떠났다 돌아왔을 때만 다시 묻는다. 취소한 뒤 창이 다시 뜨는 일이 되풀이되지 않게 한다.
+    @State private var leftApp = false
 
     var body: some View {
         ContentUnavailableView {
@@ -103,13 +106,19 @@ struct SecretGate: View {
             Text(failed ? "확인하지 못했어요. 다시 시도해 주세요." : "\(SecretLock.methodName)로 확인하면 사진을 볼 수 있어요.")
         } actions: {
             Button("\(SecretLock.methodName)로 열기") { Task { await open() } }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.prominent)
                 .accessibilityIdentifier("secret-open")
         }
         .navigationTitle(album.title)
-        // 앱이 앞에 있을 때만 묻는다. 백그라운드에서 돌아오면 다시 묻는다.
-        .task(id: scenePhase) {
-            if scenePhase == .active { await open() }
+        // 처음 나타날 때 한 번 묻는다. 취소하면 버튼으로만 다시 연다. 백그라운드에서 돌아오면 다시 묻는다.
+        .task { await open() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                leftApp = true
+            } else if phase == .active, leftApp {
+                leftApp = false
+                Task { await open() }
+            }
         }
     }
 

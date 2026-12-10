@@ -33,4 +33,13 @@ final class GridSelectionTests: XCTestCase {
         XCTAssertFalse(drag.selecting, "이미 고른 칸에서 시작하면 푼다")
         XCTAssertEqual(drag.selection(to: 4, in: items), ["p9"])
     }
+
+    func testDragSurvivesItemsShrinkingWhileDragging() {
+        let drag = GridSelection.Drag(anchor: 8, items: (0..<10).map { "p\($0)" }, selected: [])
+        let shrunk = (0..<5).map { "p\($0)" }
+        XCTAssertEqual(drag.selection(to: 9, in: shrunk), ["p4"], "지워져 줄어든 목록에서도 범위를 넘지 않는다")
+        XCTAssertEqual(drag.selection(to: 2, in: []), [])
+        let outside = GridSelection.Drag(anchor: 20, items: shrunk, selected: ["p4"])
+        XCTAssertFalse(outside.selecting, "범위 밖에서 시작하면 마지막 칸 기준")
+    }
 }

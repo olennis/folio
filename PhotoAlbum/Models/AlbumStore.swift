@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 
 /// 앨범에서 뺀 사진 한 장의 기록. 실행 취소에 쓴다.
@@ -64,6 +65,13 @@ struct AlbumStore {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         photo.title = trimmed.isEmpty ? nil : trimmed
         save()
+    }
+
+    /// 앨범을 지울지 물을 때의 설명. 무료 사용자가 인물 앨범을 지우면 다른 사람으로 다시 만들 수 있다고 알린다.
+    static func deleteMessage(for album: Album?, isPro: Bool) -> String {
+        let base = "사진 원본과 다른 앨범에 들어 있는 사진은 지워지지 않아요."
+        guard let album, album.kind == .person, !isPro else { return base }
+        return base + " 인물 앨범을 지우면 무료로 다른 사람의 앨범을 다시 만들 수 있어요."
     }
 
     /// 앨범을 지운다. 사진 원본과 다른 앨범의 연결은 그대로 남는다.
@@ -244,7 +252,13 @@ struct AlbumStore {
     }
 
     private func save() {
-        do { try context.save() } catch { assertionFailure("저장 실패: \(error)") }
+        do {
+            try context.save()
+        } catch {
+            // 저장 공간이 모자랄 때 등. Release에서도 기록을 남겨 원인을 찾을 수 있게 한다.
+            Log.store.error("앨범 저장 실패: \(String(describing: error), privacy: .public)")
+            assertionFailure("저장 실패: \(error)")
+        }
     }
 
     private static func clean(_ title: String) -> String {

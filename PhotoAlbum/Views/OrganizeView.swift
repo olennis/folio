@@ -67,9 +67,9 @@ struct OrganizeView: View {
             Group {
                 if access.status == .denied || access.status == .restricted {
                     ContentUnavailableView {
-                        Label("사진에 접근할 수 없습니다", systemImage: "lock")
+                        Label("사진에 접근할 수 없어요", systemImage: "lock")
                     } description: {
-                        Text("설정에서 Folio의 사진 접근을 허용하면 정리할 사진이 여기에 보입니다.")
+                        Text("설정에서 Folio의 사진 접근을 허용하면 정리할 사진이 여기에 보여요.")
                     } actions: {
                         Button("설정 열기") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -78,18 +78,18 @@ struct OrganizeView: View {
                         }
                     }
                 } else if !loaded {
-                    ProgressView()
+                    ProgressView("사진 불러오는 중")
                 } else if items.isEmpty {
                     ScrollView {
                         AutoClassifySection()
                         scopePicker
                         if showsAll {
-                            ContentUnavailableView("사진이 없습니다", systemImage: "photo")
+                            ContentUnavailableView("사진이 없어요", systemImage: "photo")
                         } else {
                             ContentUnavailableView {
-                                Label("모두 정리했습니다", systemImage: "checkmark.circle")
+                                Label("모두 정리했어요", systemImage: "checkmark.circle")
                             } description: {
-                                Text("사진 보관함의 모든 사진이 앨범에 들어 있습니다. 다른 앨범에도 넣으려면 ‘모든 사진’을 보세요.")
+                                Text("사진 보관함의 모든 사진이 앨범에 들어 있어요. 다른 앨범에도 넣으려면 ‘모든 사진’을 보세요.")
                             }
                         }
                     }
@@ -123,7 +123,7 @@ struct OrganizeView: View {
                             .font(.headline)
                             .frame(maxWidth: .infinity, minHeight: 28)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.prominent)
                     .buttonBorderShape(.capsule)
                     .padding(.horizontal, 20)
                     }
@@ -322,7 +322,6 @@ struct OrganizeView: View {
 
     private func cell(_ id: String, isOn: Bool) -> some View {
         let names = albumNames[id]
-        let inAlbum = names != nil
         let traits: AccessibilityTraits = isOn ? .isSelected : []
         // 사진 앱처럼 고르는 중이 아니면 눌러서 크게 보고, 고르는 중이면 눌러서 고른다.
         // 오른쪽 아래 동그라미는 언제나 고르기다.

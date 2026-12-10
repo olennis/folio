@@ -132,7 +132,7 @@ final class PhotoAlbumUITests: XCTestCase {
         tabs.buttons["정리"].tap()
         XCTAssertTrue(app.navigationBars["정리"].waitForExistence(timeout: 5))
         let unsorted = app.staticTexts["unsorted-count"]
-        let allDone = app.staticTexts["모두 정리했습니다"]
+        let allDone = app.staticTexts["모두 정리했어요"]
         XCTAssertTrue(unsorted.waitForExistence(timeout: 5) || allDone.exists, "미정리 사진이나 완료 안내가 보여야 한다")
         shot("06-organize")
 
@@ -509,6 +509,38 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["서윤이 성장 앨범"].waitForExistence(timeout: 5), "그 사람의 앨범이 열린다")
     }
 
+    /// 인물 찾기를 켰지만 아직 아무도 못 찾았을 때도 얼굴 데이터를 끄고 지우는 길이 있어야 한다(처음 켤 때 안내의 약속).
+    /// 홈에는 빈 화면 대신 인물 진행과 안내가 보인다.
+    func testPeopleSettingsAreReachableBeforeAnyoneIsFound() {
+        relaunch(["-forcePro", "NO", "-peopleReset", "YES", "-people.enabled", "YES"])
+        app.tabBars.firstMatch.buttons["홈"].tap()
+        XCTAssertTrue(app.staticTexts["people-hint"].waitForExistence(timeout: 15), "홈 맨 위에 인물 안내가 보인다")
+        shot("32-home-people-setup")
+
+        // 홈 설정 → 인물 찾기
+        app.buttons["settings-button"].tap()
+        let people = app.buttons["settings-people"]
+        XCTAssertTrue(people.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-privacy"].exists, "앱 안에서 개인정보 처리방침을 볼 수 있다")
+        shot("33-settings")
+        people.tap()
+        XCTAssertTrue(app.switches["people-toggle"].waitForExistence(timeout: 5))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["settings-privacy"].tap()
+        XCTAssertTrue(app.staticTexts["Folio 개인정보 처리방침"].waitForExistence(timeout: 5))
+        shot("34-privacy")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["완료"].tap()
+
+        // 정리 탭 인물 섹션의 설정
+        openOrganize()
+        let gear = app.buttons["people-settings"]
+        XCTAssertTrue(gear.waitForExistence(timeout: 10), "켜져 있으면 찾은 사람이 없어도 인물 설정이 보인다")
+        gear.tap()
+        XCTAssertTrue(app.switches["people-toggle"].waitForExistence(timeout: 5))
+        app.buttons["완료"].tap()
+    }
+
     /// 인물 찾기는 무료로도 켠다.
     func testFreeUserTurnsOnPeopleAfterConsent() {
         relaunch(["-forcePro", "NO", "-peopleReset", "YES"])
@@ -637,7 +669,7 @@ final class PhotoAlbumUITests: XCTestCase {
                     withVelocity: .slow, thenHoldForDuration: 0.2)
         sleep(1)
         XCTAssertTrue(position.label.hasPrefix("3 / 3"), "끌어서 고른 사진이 지금 사진이 되어야 한다: \(position.label)")
-        XCTAssertTrue(app.buttons["사진 3"].isSelected)
+        XCTAssertTrue(app.buttons["strip-photo-3"].isSelected)
         // 글자만이 아니라 위 캐러셀도 세 번째 사진을 가운데에 보여야 한다.
         let screenMid = app.windows.firstMatch.frame.midX
         XCTAssertEqual(app.buttons["carousel-photo-3"].frame.midX, screenMid, accuracy: 4, "캐러셀이 고른 사진으로 옮겨 가야 한다")
@@ -647,11 +679,11 @@ final class PhotoAlbumUITests: XCTestCase {
         app.buttons["carousel-photo-3"].swipeRight()
         sleep(1)
         XCTAssertTrue(position.label.hasPrefix("2 / 3"), position.label)
-        XCTAssertTrue(app.buttons["사진 2"].isSelected, "캐러셀을 넘기면 줄의 선택도 바뀌어야 한다")
+        XCTAssertTrue(app.buttons["strip-photo-2"].isSelected, "캐러셀을 넘기면 줄의 선택도 바뀌어야 한다")
         XCTAssertEqual(app.buttons["carousel-photo-2"].frame.midX, screenMid, accuracy: 4)
 
         // 누르기도 그대로 된다.
-        app.buttons["사진 1"].tap()
+        app.buttons["strip-photo-1"].tap()
         sleep(1)
         XCTAssertTrue(position.label.hasPrefix("1 / 3"), position.label)
     }
@@ -684,7 +716,10 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertFalse(apply.isEnabled, "이름을 적기 전에는 앨범을 만들 수 없다")
         let name = "하온"
         title.typeText(name)
-        XCTAssertTrue(apply.label.contains("‘하온’ 앨범 만들기"), apply.label)
+        // 한글 입력은 글자를 조합한 뒤에 값이 넘어와 버튼 문구가 조금 늦게 바뀐다.
+        let named = expectation(for: NSPredicate(format: "label CONTAINS %@", "‘하온’ 앨범 만들기"), evaluatedWith: apply)
+        wait(for: [named], timeout: 5)
+        XCTAssertTrue(apply.isEnabled, apply.label)
         shot("20-auto-review")
         apply.tap()
 
@@ -717,8 +752,8 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(change.waitForExistence(timeout: 5))
         change.tap()
 
-        let first = app.buttons["표지 사진 1"]
-        let second = app.buttons["표지 사진 2"]
+        let first = app.buttons["cover-photo-1"]
+        let second = app.buttons["cover-photo-2"]
         XCTAssertTrue(second.waitForExistence(timeout: 5))
         XCTAssertTrue(first.isSelected, "처음에는 첫 사진이 표지다")
         XCTAssertFalse(app.buttons["cover-reset"].exists, "직접 고른 표지가 없으면 되돌리기도 없다")
@@ -727,21 +762,30 @@ final class PhotoAlbumUITests: XCTestCase {
 
         // 고르면 닫힌다. 다시 열면 두 번째 사진이 표지로 표시된다.
         XCTAssertTrue(app.navigationBars["제주 가족여행"].waitForExistence(timeout: 5))
-        app.buttons["더 보기"].tap()
-        app.buttons["표지 바꾸기…"].tap()
-        XCTAssertTrue(app.buttons["표지 사진 2"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["표지 사진 2"].isSelected)
-        XCTAssertFalse(app.buttons["표지 사진 1"].isSelected)
+        openCoverPicker()
+        XCTAssertTrue(app.buttons["cover-photo-2"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["cover-photo-2"].isSelected)
+        XCTAssertFalse(app.buttons["cover-photo-1"].isSelected)
 
         // 되돌리기: 다시 첫 사진이 표지가 된다(예시 데이터도 원래대로).
         app.buttons["cover-reset"].tap()
         XCTAssertTrue(app.navigationBars["제주 가족여행"].waitForExistence(timeout: 5))
-        app.buttons["더 보기"].tap()
-        app.buttons["표지 바꾸기…"].tap()
-        XCTAssertTrue(app.buttons["표지 사진 1"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["표지 사진 1"].isSelected)
+        openCoverPicker()
+        XCTAssertTrue(app.buttons["cover-photo-1"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["cover-photo-1"].isSelected)
         XCTAssertFalse(app.buttons["cover-reset"].exists)
         app.buttons["닫기"].tap()
+    }
+
+    /// 앨범의 더 보기 메뉴에서 표지 고르기를 연다. 표지 시트가 막 닫힌 직후에는 메뉴가 늦게 뜰 수 있어 기다린다.
+    private func openCoverPicker() {
+        let more = app.buttons["더 보기"]
+        XCTAssertTrue(more.waitForExistence(timeout: 5))
+        more.tap()
+        let change = app.buttons["표지 바꾸기…"]
+        if !change.waitForExistence(timeout: 3) { more.tap() }
+        XCTAssertTrue(change.waitForExistence(timeout: 5))
+        change.tap()
     }
 
     /// 결제 화면의 버튼은 모두 같은 높이여야 한다(가격을 불러온 때와 못 불러온 때 모두).

@@ -12,12 +12,17 @@ struct HomeView: View {
     @State private var memories: [BackgroundQueries.MemoryResult] = []
     @ObservedObject private var pro = ProStore.shared
     @State private var paywall: ProPaywall.Reason?
+    @State private var settings = false
+    /// 내 사람들 줄의 칸 폭. 큰 글자에서 이름이 덜 잘리게 글자 크기를 따라간다.
+    @ScaledMetric(relativeTo: .subheadline) private var personWidth: CGFloat = 84
     /// 인물 앨범과 이어진 사람. 사진이 많은 순.
     @State private var myPeople: [PersonSummary] = []
     /// 사람마다 앨범에 아직 안 넣은 새 사진 수는 "새 사진 채우기" 제안에서 센다.
     @ObservedObject private var auto = AutoClassifyModel.shared
     /// 홈에서 제안을 한 번 구했는지. 얼굴 분석 중 사람이 바뀔 때마다 보관함 전체를 다시 훑지 않게 한다.
     @State private var askedSuggestions = false
+    @AppStorage(PeopleSettings.enabledKey) private var peopleEnabled = false
+    @ObservedObject private var access = PhotoAccess.shared
     let openLibrary: () -> Void
 
     /// 앨범이 늘거나 줄거나 사진이 바뀌면 달라지는 값. 이때만 다시 구한다.
@@ -29,20 +34,37 @@ struct HomeView: View {
         let features = features
         let recent = HomeFeed.recent(in: albums)
         let people = peopleWithAlbums
+        // 인물 찾기를 켰지만 아직 이어진 사람이 없으면, 진행과 "누구예요?"를 홈 맨 위에 둔다.
+        // 처음 켤 때 안내에서 약속한 다음 행동이 정리 탭 안에 묻히지 않게 한다.
+        let showsPeopleSetup = peopleEnabled && people.isEmpty && PhotoLibrary.canRead
         NavigationStack {
             Group {
-                if people.isEmpty && features.isEmpty && recent.isEmpty {
+                if access.status == .denied || access.status == .restricted {
                     ContentUnavailableView {
-                        Label("아직 꺼내 놓을 것이 없습니다", systemImage: "sparkles")
+                        Label("사진에 접근할 수 없어요", systemImage: "photo.badge.exclamationmark")
                     } description: {
-                        Text("앨범을 열어 보면 최근 본 앨범이 여기에 모입니다. 예전 이맘때 찍은 사진이 있으면 그 앨범도 꺼내 드립니다.")
+                        Text("설정에서 Folio의 사진 접근을 허용하면 사람별 앨범을 만들고 사진을 보여 드려요.")
+                    } actions: {
+                        Button("설정 열기") { PhotoAccess.openSettings() }
+                            .buttonStyle(.prominent)
+                            .accessibilityIdentifier("home-open-settings")
+                    }
+                } else if !showsPeopleSetup && people.isEmpty && features.isEmpty && recent.isEmpty {
+                    ContentUnavailableView {
+                        Label("아직 꺼내 놓을 것이 없어요", systemImage: "sparkles")
+                    } description: {
+                        Text(peopleEnabled
+                             ? "앨범을 열어 보면 최근 본 앨범이 여기에 모여요. 예전 이맘때 찍은 사진이 있으면 그 앨범도 꺼내 드려요."
+                             : "인물 찾기를 켜면 같은 사람이 나온 사진을 모아 그 사람의 앨범을 만들어 드려요. 앨범을 열어 보면 최근 본 앨범도 여기에 모여요.")
                     } actions: {
                         Button("보관함 열기", action: openLibrary)
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.prominent)
                     }
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 28) {
+                            if access.status == .limited { AccessBanner() }
+                            if showsPeopleSetup { AutoClassifySection() }
                             if !people.isEmpty { myPeopleRow(people) }
                             if let first = features.first {
                                 // 무료일 때는 첫 추천만 흐리게 보여 주고 Pro로 안내한다.
@@ -65,8 +87,13 @@ struct HomeView: View {
                     }
                     .accessibilityIdentifier("pro-button")
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("설정", systemImage: "gearshape") { settings = true }
+                        .accessibilityIdentifier("settings-button")
+                }
             }
             .sheet(item: $paywall) { ProPaywall(reason: $0) }
+            .sheet(isPresented: $settings) { SettingsView() }
             .task(id: albumsKey) {
                 memories = await BackgroundQueries.memories(container: context.container, today: AppClock.today)
             }
@@ -139,7 +166,7 @@ struct HomeView: View {
                                             Text(count > 99 ? "99+" : "\(count)")
                                                 .font(.caption2.weight(.bold))
                                                 .monospacedDigit()
-                                                .foregroundStyle(.white)
+                                                .foregroundStyle(Color.onAccent)
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
                                                 .background(Color.accentColor, in: Capsule())
@@ -151,7 +178,7 @@ struct HomeView: View {
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                             }
-                            .frame(width: 84)
+                            .frame(width: personWidth)
                         }
                         .buttonStyle(PressableStyle())
                         .accessibilityLabel(Text(count > 0 ? "\(item.album.title), 새 사진 \(count)장" : item.album.title))

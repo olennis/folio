@@ -16,6 +16,9 @@ final class Photo {
     var placeName: String?
     /// 사진 보관함에서 위치를 이미 확인했는지.
     var locationChecked: Bool = false
+    /// iCloud 사진의 기기 간 식별자(`PHCloudIdentifier.stringValue`). 새 iPhone으로 옮기면
+    /// `assetIdentifier`가 바뀔 수 있어, 그때 앨범의 사진을 다시 찾는 데 쓴다. iCloud 사진을 안 쓰면 nil.
+    var cloudIdentifier: String?
 
     @Relationship(deleteRule: .cascade, inverse: \AlbumPhoto.photo)
     var links: [AlbumPhoto] = []

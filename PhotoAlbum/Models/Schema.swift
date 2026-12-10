@@ -8,6 +8,9 @@ import SwiftData
 /// 3. `FolioMigrationPlan.schemas`에 V2를 더하고, `stages`에 V1 → V2 단계를 넣는다.
 ///    속성 추가처럼 단순한 변경은 `.lightweight`, 값을 옮겨야 하면 `.custom`.
 /// 4. 이전 버전 저장소를 만들어 열어 보는 테스트를 꼭 추가한다.
+///
+/// 출시 전에 `Photo.cloudIdentifier`(옵셔널)를 V1에 바로 더했다. 그 전 빌드의 저장소가 그대로 열리는 것을
+/// `StoreUpgradeTests`가 고정 자료(`folio-v1-before-cloud-id.store`)로 확인한다. 출시 뒤에는 위 순서를 따른다.
 enum FolioSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
 

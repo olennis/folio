@@ -89,9 +89,18 @@ enum AutoClassifier {
         dismissedPersonPhotos: [UUID: Set<String>] = [:],
         thresholds: Thresholds = Thresholds()
     ) -> [AutoSuggestion] {
-        let all = Self.people(people, photos: photos, albums: albums, dismissedPhotos: dismissedPersonPhotos, thresholds: thresholds)
-            + samePerson(people, albums: albums, thresholds: thresholds)
-        return all.filter { !dismissed.contains($0.id) }
+        let same = samePerson(people, albums: albums, thresholds: thresholds).filter { !dismissed.contains($0.id) }
+        // 이어진 사람과 닮은 묶음은 "누구예요?"(새 사람)보다 "같은 사람인가요?"를 먼저 묻는다. 같은 아이가 두 묶음으로
+        // 나뉘었을 때 무료 사용자가 자기 아이의 두 번째 묶음에서 결제 화면을 보지 않게 한다.
+        let asked = Set(same.compactMap { item -> UUID? in
+            if case .samePerson(let source, _) = item.source { source } else { nil }
+        })
+        let found = Self.people(people, photos: photos, albums: albums, dismissedPhotos: dismissedPersonPhotos, thresholds: thresholds)
+            .filter { item in
+                guard item.asksWho, case .person(let id) = item.source else { return true }
+                return !asked.contains(id)
+            }
+        return found.filter { !dismissed.contains($0.id) } + same
     }
 
     // MARK: 인물
@@ -198,5 +207,32 @@ enum AutoClassifier {
         var sum: Float = 0
         for x in a { for y in b { sum += FaceVector.distance(x, y) } }
         return sum / Float(a.count * b.count)
+    }
+}
+
+/// 얼굴 찾기 진행 문구. 첫 가치까지 얼마나 걸리는지 알려 준다.
+enum PeopleProgress {
+    /// 사진 한 장을 보는 데 드는 시간(iPhone 15 Pro 실측 0.097초, docs/RELEASE.md A-4). 기기마다 다르니 어림값이다.
+    static let secondsPerPhoto: Double = 0.1
+
+    /// "얼굴 찾는 중 1,240/8,300장 · 약 12분 남음"
+    static func text(done: Int, total: Int) -> String {
+        "얼굴 찾는 중 \(done.formatted())/\(total.formatted())장 · \(remaining(total - done))"
+    }
+
+    static func remaining(_ photos: Int) -> String {
+        let minutes = Int((Double(max(photos, 0)) * secondsPerPhoto / 60).rounded(.up))
+        if minutes <= 1 { return "곧 끝나요" }
+        if minutes < 60 { return "약 \(minutes)분 남음" }
+        let hours = Double(minutes) / 60
+        return "약 \(hours < 10 ? hours.formatted(.number.precision(.fractionLength(0...1))) : Int(hours.rounded()).formatted())시간 남음"
+    }
+
+    /// 아직 "누구예요?"가 없을 때의 안내.
+    static func hint(isIndexing: Bool) -> String {
+        let minimum = AutoClassifier.Thresholds().personMinimum
+        return isIndexing
+            ? "같은 사람이 \(minimum)장 넘게 모이면 ‘누구예요?’로 알려 드려요. 앱을 켜 두거나, 충전할 때 이어서 찾아요."
+            : "같은 사람이 나온 사진이 \(minimum)장 넘게 모이면 ‘누구예요?’로 알려 드려요."
     }
 }

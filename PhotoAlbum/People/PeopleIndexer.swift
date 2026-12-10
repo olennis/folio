@@ -51,6 +51,7 @@ struct PhotoKitFaceSource: FacePhotoSource {
         return nil
     }
 
+    /// 동기 요청이라 Swift 동시성 스레드에서 부르지 않는다(`PeopleIndexer.workQueue`에서 부른다).
     func load(_ assetID: String, allowNetwork: Bool) -> FaceImageLoad {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject else { return .failed }
         let options = PHImageRequestOptions()
@@ -132,7 +133,11 @@ struct FacePipeline: Sendable {
 @MainActor
 final class PeopleIndexer: NSObject, ObservableObject {
     static let shared = PeopleIndexer()
-    nonisolated static let backgroundTaskID = "dev.dh.sajincheop.people-index"
+    /// Info.plist의 `BGTaskSchedulerPermittedIdentifiers`(`$(PRODUCT_BUNDLE_IDENTIFIER).people-index`)와 같은 값.
+    /// 번들 ID를 바꾸면 두 곳이 함께 바뀐다.
+    nonisolated static let backgroundTaskID = (Bundle.main.bundleIdentifier ?? "dev.dh.sajincheop") + ".people-index"
+    /// 사진 불러오기와 얼굴 분석. iCloud 원본을 받는 동기 요청이 Swift 동시성 스레드를 오래 잡지 않게 따로 돈다.
+    nonisolated private static let workQueue = DispatchQueue(label: "folio.people-index", qos: .utility)
 
     /// 진행: 본 사진 수와 이번에 볼 전체 수. 쉬고 있으면 nil.
     @Published private(set) var progress: (done: Int, total: Int)?
@@ -143,8 +148,16 @@ final class PeopleIndexer: NSObject, ObservableObject {
     @Published private(set) var cloudOnlyCount = 0
 
     private(set) var container: ModelContainer?
+    /// 앨범 저장소. 지운 인물 앨범의 사람을 무료 한도와 앨범 한도에서 빼는 데 쓴다. 앱이 뜰 때 넣는다.
+    var albumContainer: ModelContainer?
     private var store: FaceStore?
     private var task: Task<Void, Never>?
+    /// 작업을 시작하거나 멈출 때마다 오른다. 멈춘 작업이 늦게 끝나도 새 작업의 상태를 건드리지 않게 한다.
+    private var generation = 0
+    /// 마지막 분석이 남은 사진 없이 끝났는지. 아니면 백그라운드 작업을 다시 맡긴다.
+    private(set) var lastRunComplete = true
+    /// 사진 보관함 변경 감시를 이미 등록했는지.
+    private var observing = false
     private var source: any FacePhotoSource = PhotoKitFaceSource()
     private var pipeline: FacePipeline?
     var clusterer = AverageLinkageClusterer()
@@ -188,7 +201,10 @@ final class PeopleIndexer: NSObject, ObservableObject {
                 lastError = String(describing: error)
             }
         }
-        PHPhotoLibrary.shared().register(self)
+        if !observing {
+            observing = true
+            PHPhotoLibrary.shared().register(self)
+        }
         if canRun { start() }
     }
 
@@ -213,25 +229,31 @@ final class PeopleIndexer: NSObject, ObservableObject {
         let source = source
         let clusterer = clusterer
         let reclusterEvery = reclusterEvery
+        generation += 1
+        let current = generation
+        lastRunComplete = false
         task = Task { [weak self] in
             // Wi‑Fi 감지가 끝나기 전에 시작하면(앱을 막 켰거나 백그라운드에서 깨어났을 때) iCloud 사진을 건너뛴다.
             await self?.waitForNetworkState()
             let allowNetwork = await MainActor.run { PeopleSettings.downloadsOnWiFi && self?.onWiFi == true }
-            await Self.run(store: store, source: source, pipeline: pipeline, clusterer: clusterer,
-                           reclusterEvery: reclusterEvery, allowNetwork: allowNetwork) { done, total in
+            let complete = await Self.run(store: store, source: source, pipeline: pipeline, clusterer: clusterer,
+                                          reclusterEvery: reclusterEvery, allowNetwork: allowNetwork) { done, total in
                 await MainActor.run {
-                    self?.progress = total == 0 ? nil : (done, total)
-                    self?.revision += 1
+                    guard let self, self.generation == current else { return }
+                    self.progress = total == 0 ? nil : (done, total)
+                    self.revision += 1
                 }
             }
             let cloudOnly = await store.cloudOnlyAssetIDs().count
             await MainActor.run {
-                guard let self else { return }
+                // 멈춘 뒤 새 작업이 시작됐으면 그 작업의 핸들과 진행을 그대로 둔다.
+                guard let self, self.generation == current else { return }
                 self.cloudOnlyCount = cloudOnly
+                self.lastRunComplete = complete
                 self.progress = nil
                 self.task = nil
                 self.revision += 1
-                if self.needsRerun, !Task.isCancelled, self.canRun {
+                if self.needsRerun, self.canRun {
                     self.needsRerun = false
                     self.start()
                 }
@@ -257,6 +279,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
     }
 
     func stop() {
+        generation += 1
         task?.cancel()
         task = nil
         progress = nil
@@ -267,6 +290,9 @@ final class PeopleIndexer: NSObject, ObservableObject {
         stop()
         if canRun { start() }
     }
+
+    /// 지금 분석이 돌고 있는지.
+    var isIndexing: Bool { task != nil }
 
     /// 다 끝날 때까지 기다린다(테스트·백그라운드 작업용).
     func wait() async {
@@ -331,6 +357,13 @@ final class PeopleIndexer: NSObject, ObservableObject {
         for source in sources { await store?.merge(source, into: target) }
         revision += 1
     }
+    func backup(_ source: UUID, mergingInto target: UUID) async -> FaceStore.PersonBackup? {
+        await store?.backup(source, mergingInto: target)
+    }
+    func restore(_ backup: FaceStore.PersonBackup) async {
+        await store?.restore(backup)
+        revision += 1
+    }
     func exclude(faces: Set<UUID>, from person: UUID) async { await store?.exclude(faceIDs: faces, from: person); revision += 1 }
     func setHidden(_ id: UUID, _ hidden: Bool) async { await store?.setHidden(id, hidden); revision += 1 }
     /// 사람을 인물 앨범과 잇는다. 무료 한도(`ProStore.freePersonLimit`)를 넘으면 잇지 않고 false.
@@ -343,10 +376,39 @@ final class PeopleIndexer: NSObject, ObservableObject {
     }
 
     /// 이 사람을 인물 앨범과 새로 이을 수 있는지(무료는 한 사람까지). 이미 이어진 사람은 언제나 된다.
+    /// 인물 앨범을 지웠으면 그 사람은 세지 않는다. 지운 뒤 다른 사람으로 다시 만들 수 있다.
     func canLink(_ id: UUID) -> Bool {
-        guard let container else { return false }
-        let linked = (try? ModelContext(container).fetch(FetchDescriptor<Person>(predicate: #Predicate { $0.albumID != nil }))) ?? []
-        return ProStore.shared.canLinkPerson(alreadyLinked: linked.contains { $0.id == id }, linkedCount: linked.count)
+        guard container != nil else { return false }
+        let linked = linkedPeople()
+        return ProStore.shared.canLinkPerson(alreadyLinked: linked.contains { $0.person == id }, linkedCount: linked.count)
+    }
+
+    /// 사람과 이어진 인물 앨범 가운데 아직 있는 것. 앨범 한도에 세지 않는다.
+    func linkedAlbumIDs() -> Set<UUID> {
+        Set(linkedPeople().map(\.album))
+    }
+
+    /// 이 앨범과 이어진 사람.
+    func linkedPerson(toAlbum albumID: UUID) -> UUID? {
+        linkedPeople().first { $0.album == albumID }?.person
+    }
+
+    /// 앨범과 이어진 사람과 그 앨범. 앨범 저장소를 알면 지워진 앨범의 연결은 뺀다.
+    private func linkedPeople() -> [(person: UUID, album: UUID)] {
+        guard let container else { return [] }
+        let people = (try? ModelContext(container).fetch(FetchDescriptor<Person>(predicate: #Predicate { $0.albumID != nil }))) ?? []
+        let pairs = people.compactMap { person in person.albumID.map { (person: person.id, album: $0) } }
+        guard let existing = existingAlbumIDs() else { return pairs }
+        return pairs.filter { existing.contains($0.album) }
+    }
+
+    /// 앨범 저장소에 있는 앨범. 저장소를 모르거나 읽지 못하면 nil(그때는 연결을 모두 센다).
+    private func existingAlbumIDs() -> Set<UUID>? {
+        guard let albumContainer else { return nil }
+        var descriptor = FetchDescriptor<Album>()
+        descriptor.propertiesToFetch = [\.id]
+        guard let albums = try? ModelContext(albumContainer).fetch(descriptor) else { return nil }
+        return Set(albums.map(\.id))
     }
     func reject(_ source: UUID, notSameAs target: UUID) async { await store?.reject(source, notSameAs: target); revision += 1 }
 
@@ -354,6 +416,8 @@ final class PeopleIndexer: NSObject, ObservableObject {
 
     /// 아직 안 본 사진을 차례로 본다. 보관함에서 사라진 사진의 얼굴은 지운다.
     /// iCloud에만 있는 사진은 `allowNetwork`가 아니면 한 번 확인한 뒤로는 건너뛴다.
+    /// 볼 사진을 다 봤으면 true, 중간에 멈췄으면 false.
+    @discardableResult
     nonisolated static func run(
         store: FaceStore,
         source: any FacePhotoSource,
@@ -363,7 +427,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
         allowNetwork: Bool,
         batch: Int = 20,
         progress: @escaping @Sendable (Int, Int) async -> Void
-    ) async {
+    ) async -> Bool {
         let library = source.assetIDs()
         let indexed = await store.indexedAssetIDs()
         let cloudOnly = await store.cloudOnlyAssetIDs()
@@ -373,41 +437,60 @@ final class PeopleIndexer: NSObject, ObservableObject {
         let pending = library.filter { !skip.contains($0) }
         guard !pending.isEmpty else {
             await progress(0, 0)
-            return
+            return true
         }
         await progress(0, pending.count)
         var done = 0
-        var sinceRecluster = await store.unassignedCount()
+        // 재묶음 뒤에도 한 번만 나온 얼굴(지나가는 사람)은 사람에 붙지 않고 남는다. 남은 수가 아니라
+        // 지난 재묶음 뒤로 새로 생긴 미배정 얼굴만 센다. 남은 수를 세면 배치마다 전체를 다시 묶는다.
+        var sinceRecluster = 0
         for start in stride(from: 0, to: pending.count, by: batch) {
             if Task.isCancelled { break }
             for id in pending[start..<min(start + batch, pending.count)] {
                 if Task.isCancelled { break }
                 done += 1
-                // 사진 한 장의 임시 메모리(1024px 이미지, 칩)를 바로 돌려준다.
                 // 사진을 못 불러왔거나(iCloud에만 있음) 분석이 실패하면 "본 사진"으로 남기지 않아 다음에 다시 본다.
-                let (faces, inCloud): ([(box: CGRect, embedding: [Float], quality: Float)]?, Bool) = autoreleasepool {
-                    switch source.load(id, allowNetwork: allowNetwork) {
-                    case .image(let image): (try? pipeline.faces(in: image), false)
-                    case .inCloud: (nil, true)
-                    case .failed: (nil, false)
-                    }
-                }
+                let (faces, inCloud) = await analyze(id, source: source, pipeline: pipeline, allowNetwork: allowNetwork)
                 if inCloud { await store.markCloudOnly(id) }
                 guard let faces else { continue }
                 let assigned = await store.add(assetID: id, faces: faces, clusterer: clusterer)
                 sinceRecluster += faces.count - assigned
             }
             await store.save()
-            if sinceRecluster >= reclusterEvery {
+            if sinceRecluster >= reclusterEvery, !Task.isCancelled {
                 await store.recluster(using: clusterer)
-                sinceRecluster = await store.unassignedCount()
+                sinceRecluster = 0
             }
             await progress(done, pending.count)
             await Task.yield()
         }
-        // 다 봤으면(또는 멈췄으면) 남은 얼굴까지 한 번 묶는다.
         await store.save()
+        // 멈췄으면(백그라운드 시간이 끝났거나 설정이 바뀜) 무거운 재묶음 없이 바로 끝낸다. 다음 실행이 마저 묶는다.
+        if Task.isCancelled { return false }
+        // 다 봤으면 남은 얼굴까지 한 번 묶는다.
         await store.recluster(using: clusterer)
+        return true
+    }
+
+    typealias FoundFaces = [(box: CGRect, embedding: [Float], quality: Float)]
+
+    /// 사진 한 장을 불러와 얼굴을 찾는다. 전용 큐에서 돌려 협력 스레드를 막지 않는다.
+    /// 사진 한 장의 임시 메모리(1024px 이미지, 칩)는 바로 돌려준다.
+    nonisolated private static func analyze(
+        _ id: String, source: any FacePhotoSource, pipeline: FacePipeline, allowNetwork: Bool
+    ) async -> (faces: FoundFaces?, inCloud: Bool) {
+        await withCheckedContinuation { continuation in
+            workQueue.async {
+                let result: (FoundFaces?, Bool) = autoreleasepool {
+                    switch source.load(id, allowNetwork: allowNetwork) {
+                    case .image(let image): (try? pipeline.faces(in: image), false)
+                    case .inCloud: (nil, true)
+                    case .failed: (nil, false)
+                    }
+                }
+                continuation.resume(returning: result)
+            }
+        }
     }
 
     // MARK: 백그라운드 작업
@@ -435,12 +518,36 @@ final class PeopleIndexer: NSObject, ObservableObject {
             task.setTaskCompleted(success: true)
             return
         }
-        task.expirationHandler = { Task { @MainActor in PeopleIndexer.shared.stop() } }
+        let run = BackgroundRun(task)
+        // 시간이 끝나면 바로 멈추고 알린다. 늦게 알리면 iOS가 앱을 끝내고 다음 실행 기회도 줄인다.
+        task.expirationHandler = {
+            Task { @MainActor in
+                PeopleIndexer.shared.stop()
+                run.finish(success: false)
+            }
+        }
         start()
         Task {
             await wait()
-            task.setTaskCompleted(success: true)
+            run.finish(success: true)
         }
+    }
+}
+
+/// 백그라운드 작업 한 번. 끝났다고 한 번만 알리고, 남은 사진이 있으면 다음 작업을 맡긴다.
+/// 백그라운드에서 깨어난 앱은 장면 상태가 바뀌지 않아 `RootView`의 예약이 불리지 않을 수 있다.
+@MainActor
+private final class BackgroundRun {
+    private let task: BGProcessingTask
+    private var finished = false
+
+    init(_ task: BGProcessingTask) { self.task = task }
+
+    func finish(success: Bool) {
+        guard !finished else { return }
+        finished = true
+        if !PeopleIndexer.shared.lastRunComplete { PeopleIndexer.shared.scheduleBackgroundTask() }
+        task.setTaskCompleted(success: success)
     }
 }
 

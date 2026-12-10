@@ -126,6 +126,42 @@ final class PeopleTests: XCTestCase {
     }
 
     @MainActor
+    func testUndoSamePersonSplitsThemBackExactly() async throws {
+        let (store, container) = try makeStore()
+        await add(store, person: 0, count: 5, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        let found = people(container)
+        let (a, b) = (found[0].id, found[1].id)
+        let bFaces = Set(found[1].faces.map(\.id))
+        let album = UUID()
+        await store.rename(b, to: "하온")
+        await store.link(b, toAlbum: album)
+        await store.reject(b, notSameAs: a) // 한 번 "다른 사람"이라 했다가 합친 경우
+
+        let saved = await store.backup(b, mergingInto: a)
+        let backup = try XCTUnwrap(saved)
+        await store.merge(b, into: a)
+        XCTAssertEqual(people(container).count, 1)
+        XCTAssertEqual(people(container)[0].albumID, album, "합치면 남는 사람이 연결을 이어받는다")
+
+        await store.restore(backup)
+        let byID = Dictionary(uniqueKeysWithValues: people(container).map { ($0.id, $0) })
+        XCTAssertEqual(byID.count, 2)
+        XCTAssertEqual(Set(byID[b]?.faces.map(\.id) ?? []), bFaces, "같은 얼굴이 같은 ID의 사람으로 돌아온다")
+        XCTAssertEqual(byID[b]?.name, "하온")
+        XCTAssertEqual(byID[b]?.albumID, album)
+        XCTAssertNil(byID[a]?.albumID, "남은 사람은 합치기 전처럼 연결이 없다")
+        XCTAssertNil(byID[a]?.name)
+        XCTAssertEqual(byID[a]?.faces.count, 5)
+        XCTAssertTrue(byID[b]?.faces.allSatisfy { $0.excludedPersonIDs.contains(a) } ?? false, "\"다른 사람\" 표시도 돌아온다")
+
+        // 이미 되돌렸으면 다시 되돌려도 아무 일도 없다.
+        await store.restore(backup)
+        XCTAssertEqual(people(container).count, 2)
+    }
+
+    @MainActor
     func testRejectMarksFacesSoTheyNeverJoinThatPerson() async throws {
         let (store, container) = try makeStore()
         await add(store, person: 0, count: 5, prefix: "a")
@@ -290,6 +326,75 @@ final class PeopleTests: XCTestCase {
         XCTAssertTrue(PeopleIndexer.shared.canLink(first), "이미 이어진 사람은 된다")
     }
 
+    /// 무료 사용자가 인물 앨범을 지우면 그 자리가 돌아온다. 다른 사람으로 다시 만들 수 있다.
+    @MainActor
+    func testDeletingPersonAlbumFreesTheFreeSlot() async throws {
+        try XCTSkipIf(ProStore.shared.isPro, "Pro로 켜진 기기에서는 한도가 없다")
+        let (store, faces) = try makeStore()
+        await add(store, person: 0, count: 4, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        let indexer = PeopleIndexer.shared
+        indexer.configure(container: faces, source: FakeSource(ids: []),
+                          pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        let albums = try ModelContainer(for: Album.self, Photo.self, AlbumPhoto.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        keepAlive.append(albums)
+        indexer.albumContainer = albums
+        defer { indexer.albumContainer = nil }
+        let found = people(faces)
+        let (first, second) = (found[0].id, found[1].id)
+        let albumStore = AlbumStore(context: albums.mainContext)
+        let album = albumStore.createAlbum(title: "하온", kind: .person)
+
+        let linked = await indexer.link(first, toAlbum: album.id)
+        XCTAssertTrue(linked)
+        XCTAssertFalse(indexer.canLink(second))
+        XCTAssertEqual(indexer.linkedAlbumIDs(), [album.id])
+
+        albumStore.delete(album)
+        XCTAssertTrue(indexer.canLink(second), "지운 앨범의 사람은 무료 한 자리를 차지하지 않는다")
+        XCTAssertTrue(indexer.linkedAlbumIDs().isEmpty)
+    }
+
+    /// "누구예요?"에 이미 있는 인물 앨범과 같은 이름을 적으면 새 앨범을 만들지 않고 그 사람과 합쳐 채운다.
+    @MainActor
+    func testNamingWithExistingNameMergesIntoThatPerson() async throws {
+        let (store, faces) = try makeStore()
+        await add(store, person: 0, count: 4, prefix: "a")
+        await add(store, person: 1, count: 4, prefix: "b")
+        await store.recluster(using: AverageLinkageClusterer())
+        let indexer = PeopleIndexer.shared
+        indexer.configure(container: faces, source: FakeSource(ids: []),
+                          pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        let albums = try ModelContainer(for: Album.self, Photo.self, AlbumPhoto.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        keepAlive.append(albums)
+        indexer.albumContainer = albums
+        defer { indexer.albumContainer = nil }
+        let found = people(faces)
+        let (haon, split) = (found[0], found[1])
+        let albumStore = AlbumStore(context: albums.mainContext)
+        let album = albumStore.createAlbum(title: "하온", kind: .person)
+        albumStore.add(ids: haon.assetIDs, to: album)
+        await store.link(haon.id, toAlbum: album.id)
+
+        let snapshot = PersonSnapshot(id: split.id, name: nil, isHidden: false, assetIDs: split.assetIDs)
+        var thresholds = AutoClassifier.Thresholds()
+        thresholds.personMinimum = 1
+        let ask = try XCTUnwrap(AutoClassifier.people([snapshot], photos: [], albums: [], thresholds: thresholds).first)
+        let model = AutoClassifyModel(defaults: UserDefaults(suiteName: "same-name-\(UUID())")!)
+        let applied = await model.apply(ask, title: "하온", assetIDs: ask.assetIDs, context: albums.mainContext)
+
+        XCTAssertEqual(applied?.id, album.id, "같은 이름의 앨범을 하나 더 만들지 않는다")
+        XCTAssertEqual(try albums.mainContext.fetchCount(FetchDescriptor<Album>()), 1)
+        XCTAssertEqual(album.links.count, 8, "두 묶음의 사진이 한 앨범에")
+        let remaining = people(faces)
+        XCTAssertEqual(remaining.count, 1, "두 묶음이 한 사람으로 합쳐진다")
+        XCTAssertEqual(remaining.first?.id, haon.id)
+        XCTAssertEqual(remaining.first?.albumID, album.id)
+    }
+
     func testIndexingResumesWithoutRedoingPhotosAndDropsDeletedOnes() async throws {
         let (store, container) = try makeStore()
         let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())
@@ -331,7 +436,7 @@ final class PeopleTests: XCTestCase {
                 if done >= 20 { withUnsafeCurrentTask { $0?.cancel() } }
             }
         }
-        await task.value
+        _ = await task.value
         let partial = await store.indexedAssetIDs().count
         XCTAssertGreaterThanOrEqual(partial, 20)
         XCTAssertLessThan(partial, 60, "멈춘 곳까지만 기록한다")
@@ -343,6 +448,106 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(total, 60 - partial, "남은 사진만 이어서 본다")
         let all = await store.indexedAssetIDs().count
         XCTAssertEqual(all, 60)
+    }
+
+    /// 사진마다 다른 사람(번호 = 사람). 재묶음 뒤에도 사람에 붙지 않는 "한 번만 나온 얼굴"만 쌓인다.
+    private struct LoneEmbedder: FaceEmbedder {
+        func embeddings(for chips: [RGBImage]) throws -> [[Float]] {
+            chips.map { chip in PeopleTests.embedding(person: Int(chip.pixels[0]), jitter: 0) }
+        }
+    }
+
+    /// 한 번만 나온 얼굴이 많아도 배치마다 전체를 다시 묶지 않는다. 새로 생긴 미배정 얼굴이 기준만큼 쌓일 때만 묶는다.
+    func testLoneFacesDoNotTriggerReclusterEveryBatch() async throws {
+        let (store, _) = try makeStore()
+        let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: LoneEmbedder())
+        let ids = (0..<120).map { "photo-\($0)" }
+        let complete = await PeopleIndexer.run(store: store, source: FakeSource(ids: ids), pipeline: pipeline,
+                                               clusterer: AverageLinkageClusterer(), reclusterEvery: 30, allowNetwork: false,
+                                               batch: 10) { _, _ in }
+        XCTAssertTrue(complete)
+        let count = await store.reclusterCount
+        // 30개마다 한 번(4번) + 끝날 때 한 번. 남은 수를 세던 때는 세 번째 배치부터 배치마다 묶어 11번이었다.
+        XCTAssertLessThanOrEqual(count, 5, "재묶음 \(count)번")
+    }
+
+    /// 멈춘 작업은 무거운 마지막 재묶음 없이 바로 끝나고, 끝나지 않았다고 알린다.
+    func testCancelledIndexingSkipsFinalRecluster() async throws {
+        let (store, _) = try makeStore()
+        let pipeline = FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder())
+        let ids = (0..<40).map { "photo-\($0)" }
+        let task = Task {
+            await PeopleIndexer.run(store: store, source: FakeSource(ids: ids), pipeline: pipeline, clusterer: AverageLinkageClusterer(),
+                                    reclusterEvery: 1000, allowNetwork: false, batch: 10) { done, _ in
+                if done >= 10 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        let complete = await task.value
+        XCTAssertFalse(complete)
+        let count = await store.reclusterCount
+        XCTAssertEqual(count, 0, "멈추면 재묶음을 건너뛴다")
+    }
+
+    /// 같은 사진을 두 번 넣으려 하면(멈춘 작업과 새 작업이 겹칠 때) 얼굴이 두 번 들어가지 않는다.
+    func testSamePhotoIsNotAddedTwice() async throws {
+        let (store, container) = try makeStore()
+        let face = (CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2), Self.embedding(person: 0, jitter: 0), Float(0.5))
+        let first = await store.add(assetID: "a", faces: [face], clusterer: AverageLinkageClusterer())
+        await store.save()
+        let second = await store.add(assetID: "a", faces: [face, face], clusterer: AverageLinkageClusterer())
+        await store.save()
+        XCTAssertEqual(first, 0)
+        XCTAssertEqual(second, 0)
+        let faces = try ModelContext(container).fetchCount(FetchDescriptor<Face>())
+        XCTAssertEqual(faces, 1)
+    }
+
+    /// 사진을 하나씩 천천히 내주는 보관함. 작업을 멈췄다 다시 시작하는 사이를 재현한다.
+    private struct SlowSource: FacePhotoSource {
+        let ids: [String]
+        func assetIDs() -> [String] { ids }
+        func image(for assetID: String, allowNetwork: Bool) -> CGImage? {
+            Thread.sleep(forTimeInterval: 0.03)
+            return FakeSource(ids: ids).image(for: assetID, allowNetwork: allowNetwork)
+        }
+    }
+
+    /// 멈춘 작업이 늦게 끝나도 새로 시작한 작업의 핸들을 지우지 않고, 얼굴이 두 번 들어가지 않는다.
+    @MainActor
+    func testRestartDoesNotLetOldTaskClobberNewOne() async throws {
+        let (_, container) = try makeStore()
+        let ids = (0..<30).map { "photo-\($0)" }
+        let indexer = PeopleIndexer.shared
+        indexer.configure(container: container, source: SlowSource(ids: ids),
+                          pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        defer { indexer.stop() }
+        indexer.start()
+        try await Task.sleep(for: .milliseconds(400))
+        indexer.stop()
+        indexer.start()
+        // 앞 작업은 보던 사진 한 장을 마치고 끝난다. 그 뒤에도 새 작업은 돌고 있어야 한다.
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(indexer.isIndexing, "앞 작업이 끝나며 새 작업의 핸들을 지우면 안 된다")
+        await indexer.wait()
+        let context = ModelContext(container)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<IndexedAsset>()), 30)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Face>()), 30, "사진마다 얼굴 하나씩만")
+        XCTAssertTrue(indexer.lastRunComplete)
+    }
+
+    /// 백그라운드 작업 ID는 번들 ID에서 만들고, Info.plist에 허락된 ID와 같아야 한다(다르면 등록할 때 앱이 죽는다).
+    func testBackgroundTaskIDIsPermittedInInfoPlist() throws {
+        let permitted = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String])
+        XCTAssertTrue(permitted.contains(PeopleIndexer.backgroundTaskID), "\(permitted) / \(PeopleIndexer.backgroundTaskID)")
+        XCTAssertEqual(PeopleIndexer.backgroundTaskID, (Bundle.main.bundleIdentifier ?? "") + ".people-index")
+    }
+
+    /// 얼굴 저장소 폴더는 iCloud·컴퓨터 백업에서 빠진다(얼굴 특징값을 기기 밖으로 내보내지 않는다).
+    func testFaceStoreFolderIsExcludedFromBackup() throws {
+        try FaceStoreContainer.prepareFolder()
+        let values = try FaceStoreContainer.folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(values.isExcludedFromBackup, true)
+        XCTAssertEqual(FaceStoreContainer.url.deletingLastPathComponent().standardizedFileURL, FaceStoreContainer.folder.standardizedFileURL)
     }
 
     /// 일부 사진은 못 불러오고(iCloud에만 있음) 일부는 임베딩이 망가지는(백그라운드 GPU) 경우.
@@ -576,6 +781,24 @@ final class PersonSuggestionTests: XCTestCase {
         var thresholds = AutoClassifier.Thresholds()
         thresholds.samePersonLimit = 3
         XCTAssertEqual(AutoClassifier.samePerson([linked] + others, albums: [album], thresholds: thresholds).count, 3)
+    }
+
+    /// 이어진 사람과 닮은 묶음은 "누구예요?" 대신 "같은 사람인가요?"로만 묻는다(무료 사용자가 결제 화면을 보지 않게).
+    func testSamePersonCandidateIsNotAskedWho() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))
+        let twin = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: (1...11).map { "p\($0)" }, samples: samples(0, count: 3))
+        let stranger = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: (20...31).map { "p\($0)" }, samples: samples(1))
+        let found = AutoClassifier.suggestions(photos: photos(32), albums: [album], people: [linked, twin, stranger])
+        XCTAssertTrue(found.contains { $0.source == .samePerson(source: twin.id, target: linked.id) })
+        XCTAssertFalse(found.contains { $0.asksWho && $0.source == .person(twin.id) }, "닮은 묶음에는 누구예요?를 띄우지 않는다")
+        XCTAssertTrue(found.contains { $0.asksWho && $0.source == .person(stranger.id) }, "다른 사람은 그대로 묻는다")
+
+        // "다른 사람이에요"라고 답했으면 다시 새 사람으로 묻는다.
+        var rejected = twin
+        rejected.excluded = [linked.id]
+        let again = AutoClassifier.suggestions(photos: photos(32), albums: [album], people: [linked, rejected])
+        XCTAssertTrue(again.contains { $0.asksWho && $0.source == .person(twin.id) })
     }
 
     // MARK: 목록 나누기

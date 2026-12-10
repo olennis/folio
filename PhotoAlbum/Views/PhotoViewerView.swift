@@ -44,7 +44,7 @@ struct PhotoViewerView: View {
                 if !chromeHidden {
                     VStack(spacing: 10) {
                         if removed != nil {
-                            UndoBanner(message: "앨범에서 뺐습니다", undo: onUndo)
+                            UndoBanner(message: "앨범에서 뺐어요", undo: onUndo)
                         }
                         if let photo = current?.photo { memberships(of: photo) }
                     }
@@ -73,7 +73,8 @@ struct PhotoViewerView: View {
                     Spacer()
                     Button("슬라이드쇼", systemImage: "play.fill", action: startSlideshow)
                         .disabled(links.count < 2)
-                    Button("이 앨범에서 빼기", systemImage: "minus.circle") {
+                    // 빼기는 되돌릴 수 있지만 지우는 쪽 동작임을 색으로도 알린다.
+                    Button("이 앨범에서 빼기", systemImage: "minus.circle", role: .destructive) {
                         if let current { onRemove(current) }
                     }
                 }

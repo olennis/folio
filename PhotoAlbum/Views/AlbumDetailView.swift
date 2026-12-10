@@ -65,11 +65,11 @@ struct AlbumDetailView: View {
             AccessBanner().padding(.bottom, 8)
             if links.isEmpty {
                 ContentUnavailableView {
-                    Label("사진이 없습니다", systemImage: "photo.on.rectangle")
+                    Label("사진이 없어요", systemImage: "photo.on.rectangle")
                 } description: {
-                    Text("사진 보관함에서 이 앨범에 넣을 사진을 고르세요. 같은 사진을 다른 앨범에도 넣을 수 있습니다.")
+                    Text("사진 보관함에서 이 앨범에 넣을 사진을 골라 주세요. 같은 사진을 다른 앨범에도 넣을 수 있어요.")
                 } actions: {
-                    picker { Text("사진 추가") }.buttonStyle(.borderedProminent)
+                    picker { Text("사진 추가") }.buttonStyle(.prominent)
                 }
             } else {
                 carousel(links)
@@ -137,7 +137,7 @@ struct AlbumDetailView: View {
             Button("취소", role: .cancel) {}
             Button("저장") { if let titling { store.setTitle(titling, to: draftPhotoTitle) } }
         } message: {
-            Text("이름은 사진에 붙어서 다른 앨범에서도 똑같이 보입니다. 비워 두면 촬영 날짜를 보여 줍니다.")
+            Text("이름은 사진에 붙어서 다른 앨범에서도 똑같이 보여요. 비워 두면 촬영 날짜를 보여 줘요.")
         }
         .task {
             // 홈의 최근 본 앨범과 자주 보는 인물이 이 기록을 쓴다.
@@ -153,7 +153,7 @@ struct AlbumDetailView: View {
                 }
             }
         } message: {
-            Text("사진 원본과 다른 앨범에 들어 있는 사진은 지워지지 않습니다.")
+            Text(AlbumStore.deleteMessage(for: album, isPro: ProStore.shared.isPro))
         }
         .task(id: removed?.token) {
             // 실행 취소 안내는 잠깐만 보여 준다.
@@ -174,7 +174,7 @@ struct AlbumDetailView: View {
     @ViewBuilder
     private var undoBanner: some View {
         if removed != nil, !showViewer {
-            UndoBanner(message: "앨범에서 뺐습니다", undo: undo)
+            UndoBanner(message: "앨범에서 뺐어요", undo: undo)
         }
     }
 
@@ -225,7 +225,8 @@ struct AlbumDetailView: View {
                 .opacity(phase.isIdentity ? 1 : 0.75)
         }
         .contextMenu { photoActions(link, in: links) }
-        .accessibilityLabel(Text(verbatim: "사진 \(index + 1) 크게 보기"))
+        .accessibilityLabel(Text(verbatim: SpokenPhoto.label("사진 \(index + 1)", photo: link.photo)))
+        .accessibilityHint(Text("크게 봐요"))
         .accessibilityIdentifier("carousel-photo-\(index + 1)")
     }
 
@@ -313,14 +314,18 @@ struct AlbumDetailView: View {
                 .clipShape(shape)
                 .overlay { if isCurrent { shape.strokeBorder(Color.accentColor, lineWidth: 2) } }
                 .opacity(isCurrent ? 1 : 0.8)
+                // 썸네일은 작게 보여도 누르는 자리는 줄 높이(52pt)만큼 둔다. 폭은 간격까지 38pt.
+                .frame(height: 52)
+                .contentShape(Rectangle())
         }
         .buttonStyle(PressableStyle(scale: 0.92))
         .scaleEffect(isCurrent ? 1.18 : 1)
         .zIndex(isCurrent ? 1 : 0)
         .animation(settle, value: isCurrent)
         .id(link.id)
-        .accessibilityLabel(Text(verbatim: "사진 \(index + 1)"))
+        .accessibilityLabel(Text(verbatim: SpokenPhoto.label("사진 \(index + 1)", photo: link.photo)))
         .accessibilityAddTraits(traits)
+        .accessibilityIdentifier("strip-photo-\(index + 1)")
     }
 
     // MARK: 동작

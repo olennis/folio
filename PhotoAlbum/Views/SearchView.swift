@@ -22,9 +22,9 @@ struct SearchView: View {
             .overlay {
                 if albums.isEmpty {
                     ContentUnavailableView {
-                        Label("앨범이 없습니다", systemImage: "rectangle.stack")
+                        Label("앨범이 없어요", systemImage: "rectangle.stack")
                     } description: {
-                        Text("보관함에서 첫 앨범을 만들면 여기서 이름으로 찾을 수 있습니다.")
+                        Text("앨범을 만들면 여기서 이름으로 찾을 수 있어요. 인물 앨범도 함께 찾아요.")
                     }
                 } else if found.isEmpty {
                     ContentUnavailableView.search(text: query)

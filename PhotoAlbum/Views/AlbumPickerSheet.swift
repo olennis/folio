@@ -79,7 +79,7 @@ struct AlbumChoiceList: View {
             if !searching {
                 Section {
                     Button {
-                        guard pro.canCreateAlbum(currentCount: albums.count) else {
+                        guard pro.canCreateAlbum(among: albums) else {
                             paywall = .albumLimit
                             return
                         }

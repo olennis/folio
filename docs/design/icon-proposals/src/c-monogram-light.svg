@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F97316"/><stop offset="1" stop-color="#C2410C"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#5A1E06" flood-opacity="0.30"/></filter>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<!-- P: 세로 기둥 + 사진 카드(동그란 부분) -->
+<g fill="#FFFFFF" filter="url(#sh)">
+<rect x="286" y="222" width="160" height="590" rx="80"/>
+<rect x="286" y="222" width="470" height="420" rx="96"/>
+</g>
+<!-- 사진 카드 안의 해와 산 -->
+<g fill="#EA580C">
+<circle cx="640" cy="334" r="46"/>
+<path d="M470 582 L566 452 L628 530 L668 488 L730 582 Z"/>
+</g>
+</svg>

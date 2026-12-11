@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// 앱 밖으로 나가는 주소. 처리방침·지원 주소는 호스팅한 뒤 넣는다(App Store Connect에 적는 주소와 같게).
+/// 앱 밖으로 나가는 주소. 처리방침 주소는 호스팅한 뒤 넣는다(App Store Connect에 적는 주소와 같게).
 /// 비어 있으면 해당 줄을 숨긴다. 처리방침 본문은 주소와 상관없이 앱 안에서 언제나 볼 수 있다.
 enum AppLinks {
     static let privacyPolicy: URL? = nil
-    static let support: URL? = nil
+    static let support: URL? = URL(string: "mailto:olennis0217@gmail.com")
     /// Apple 표준 이용약관(EULA). 따로 약관을 두지 않는 앱이 쓴다.
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 }
@@ -68,6 +68,7 @@ struct SettingsView: View {
                         Link(destination: support) {
                             Label("문의하기", systemImage: "envelope")
                         }
+                        .accessibilityIdentifier("settings-support")
                     }
                     NavigationLink {
                         Form { OpenSourceNotice() }.navigationTitle("오픈소스 고지")

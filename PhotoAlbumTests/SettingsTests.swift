@@ -24,6 +24,13 @@ final class SettingsTests: XCTestCase {
         if case .paragraph(let t) = blocks[3] { XCTAssertEqual(t, "문단") } else { XCTFail() }
     }
 
+    /// 설정의 "문의하기"는 이 주소가 있을 때만 보인다.
+    func testSupportLinkOpensMailToContactEmail() throws {
+        let url = try XCTUnwrap(AppLinks.support)
+        XCTAssertEqual(url.scheme, "mailto")
+        XCTAssertEqual(url.absoluteString, "mailto:olennis0217@gmail.com")
+    }
+
     func testVersionShowsMarketingAndBuildNumber() {
         XCTAssertTrue(SettingsView.version.contains("("), SettingsView.version)
     }

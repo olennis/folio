@@ -522,6 +522,7 @@ final class PhotoAlbumUITests: XCTestCase {
         let people = app.buttons["settings-people"]
         XCTAssertTrue(people.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["settings-privacy"].exists, "앱 안에서 개인정보 처리방침을 볼 수 있다")
+        XCTAssertTrue(app.buttons["settings-support"].exists, "설정에 문의하기가 보인다")
         shot("33-settings")
         people.tap()
         XCTAssertTrue(app.switches["people-toggle"].waitForExistence(timeout: 5))

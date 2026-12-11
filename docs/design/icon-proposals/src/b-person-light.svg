@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF9A3D"/><stop offset="1" stop-color="#C2410C"/></linearGradient>
+<linearGradient id="fig" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F97316"/><stop offset="1" stop-color="#C2410C"/></linearGradient>
+<filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="16" stdDeviation="22" flood-color="#5A1E06" flood-opacity="0.35"/></filter>
+<clipPath id="win"><rect x="-210" y="-250" width="420" height="420" rx="40"/></clipPath>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<!-- 뒤 카드: 앨범 더미 -->
+<g transform="translate(470 520) rotate(-9)"><rect x="-250" y="-300" width="500" height="600" rx="60" fill="#FFFFFF" fill-opacity="0.38"/></g>
+<!-- 앞 카드: 인물 사진 -->
+<g transform="translate(548 524) rotate(5)" filter="url(#sh)">
+<rect x="-250" y="-300" width="500" height="600" rx="60" fill="#FFFFFF"/>
+<g clip-path="url(#win)">
+<rect x="-210" y="-250" width="420" height="420" fill="#FFEDD5"/>
+<circle cx="0" cy="-70" r="92" fill="url(#fig)"/>
+<path d="M-175 170 C-175 40 -95 -2 0 -2 C95 -2 175 40 175 170 Z" fill="url(#fig)"/>
+</g>
+<rect x="-150" y="214" width="300" height="34" rx="17" fill="#FED7AA"/>
+</g>
+</svg>

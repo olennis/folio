@@ -36,6 +36,20 @@ final class SettingsTests: XCTestCase {
     }
 }
 
+/// 캡처용 "일부만 허용" 안내 숨기기. 실행 인자 `-hideLimitedAccessNotice YES`가 이 값을 켠다(DEBUG 전용).
+final class LimitedNoticeCaptureTests: XCTestCase {
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: AccessBanner.hideLimitedNoticeKey)
+    }
+
+    func testNoticeShowsUnlessCaptureOptionIsOn() {
+        UserDefaults.standard.removeObject(forKey: AccessBanner.hideLimitedNoticeKey)
+        XCTAssertFalse(AccessBanner.hidesLimitedNotice, "기본은 안내를 보인다")
+        UserDefaults.standard.set(true, forKey: AccessBanner.hideLimitedNoticeKey)
+        XCTAssertTrue(AccessBanner.hidesLimitedNotice, "캡처 옵션을 켜면 숨긴다")
+    }
+}
+
 /// 얼굴 찾기 진행 문구(첫 가치까지 걸리는 시간 알리기).
 final class PeopleProgressTests: XCTestCase {
     func testRemainingTimeIsRoundedForPeople() {

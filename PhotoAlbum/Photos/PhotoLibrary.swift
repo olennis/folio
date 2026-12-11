@@ -159,6 +159,8 @@ struct AccessBanner: View {
             banner("사진 접근이 꺼져 있어요. 설정에서 허용하면 앨범의 사진이 보여요.") {
                 Button("설정 열기") { PhotoAccess.openSettings() }
             }
+        case .limited where Self.hidesLimitedNotice:
+            EmptyView()
         case .limited:
             banner("일부 사진만 허용되어 있어요. 고른 사진만 보이고, 그 사진에서만 사람을 찾아요.") {
                 Button("사진 더 고르기") { PhotoAccess.presentLimitedPicker() }
@@ -168,6 +170,17 @@ struct AccessBanner: View {
         default:
             EmptyView()
         }
+    }
+
+    /// 스크린샷 캡처용: "일부만 허용" 안내만 숨긴다(권한·분석 범위는 그대로). DEBUG 빌드에서 `-hideLimitedAccessNotice YES`로 켠다.
+    /// 출시 빌드에서는 언제나 false다. 방법은 `docs/design/screenshot-capture-without-spare-device.md`.
+    static let hideLimitedNoticeKey = "hideLimitedAccessNotice"
+    static var hidesLimitedNotice: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: hideLimitedNoticeKey)
+        #else
+        false
+        #endif
     }
 
     private func banner(_ message: String, @ViewBuilder actions: () -> some View) -> some View {

@@ -15,18 +15,18 @@
   ],
   "products" : [
     {
-      "displayPrice" : "2000",
-      "familyShareable" : true,
+      "displayPrice" : "3900",
+      "familyShareable" : false,
       "internalID" : "6740000001",
       "localizations" : [
         {
           "description" : "인물·앨범 무제한, 사람별 지난 오늘, 앨범 추천, 비밀 앨범. 한 번 결제.",
-          "displayName" : "Folio Pro",
+          "displayName" : "Pholio Pro",
           "locale" : "ko_KR"
         }
       ],
-      "productID" : "folio.pro",
-      "referenceName" : "Folio Pro",
+      "productID" : "pholio.pro",
+      "referenceName" : "Pholio Pro",
       "type" : "NonConsumable"
     }
   ],

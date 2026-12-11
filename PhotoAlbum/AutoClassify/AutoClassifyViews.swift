@@ -276,7 +276,7 @@ struct AutoSuggestionSheet: View {
                         .foregroundStyle(.secondary)
                     if isNew, !ProStore.shared.isPro {
                         // 두 번째 사람에서 결제 화면을 보고 놀라지 않게, 무료 범위를 먼저 알려 준다.
-                        Label("한 사람의 앨범은 무료로 끝까지 만들 수 있어요. 두 번째 사람부터는 Folio Pro예요.", systemImage: "gift")
+                        Label("한 사람의 앨범은 무료로 끝까지 만들 수 있어요. 두 번째 사람부터는 Pholio Pro예요.", systemImage: "gift")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .padding(.top, 4)

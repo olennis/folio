@@ -3,7 +3,7 @@ import StoreKitTest
 import XCTest
 @testable import PhotoAlbum
 
-/// 실제 App Store 대신 `Folio.storekit`로 구매·환불·무료 한도를 확인한다.
+/// 실제 App Store 대신 `Pholio.storekit`로 구매·환불·무료 한도를 확인한다.
 @MainActor
 final class ProStoreTests: XCTestCase {
     private var session: SKTestSession!
@@ -12,7 +12,7 @@ final class ProStoreTests: XCTestCase {
     override func setUp() async throws {
         let configuration = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Folio.storekit")
+            .appendingPathComponent("Pholio.storekit")
         session = try SKTestSession(contentsOf: configuration)
         session.resetToDefaultState()
         session.disableDialogs = true
@@ -31,7 +31,7 @@ final class ProStoreTests: XCTestCase {
         XCTAssertEqual(store.productState, .loaded)
         XCTAssertEqual(store.product?.id, ProStore.productID)
         XCTAssertEqual(store.product?.type, .nonConsumable)
-        XCTAssertEqual(store.product?.displayName, "Folio Pro")
+        XCTAssertEqual(store.product?.displayName, "Pholio Pro")
     }
 
     func testPurchaseUnlocksProAndIsRememberedForNextLaunch() async {

@@ -35,7 +35,7 @@ enum PeopleBenchmark {
             let data = (try? JSONEncoder().encode(result)) ?? Data()
             let line = String(data: data, encoding: .utf8) ?? ""
             print("PEOPLE_BENCHMARK \(line)")
-            Logger(subsystem: "dev.dh.sajincheop", category: "people").notice("PEOPLE_BENCHMARK \(line, privacy: .public)")
+            Logger(subsystem: "dev.dh.pholio", category: "people").notice("PEOPLE_BENCHMARK \(line, privacy: .public)")
             if let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
                 try? data.write(to: folder.appendingPathComponent("people-benchmark.json"))
             }

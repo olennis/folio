@@ -43,7 +43,7 @@ struct HomeView: View {
                     ContentUnavailableView {
                         Label("사진에 접근할 수 없어요", systemImage: "photo.badge.exclamationmark")
                     } description: {
-                        Text("설정에서 Folio의 사진 접근을 허용하면 사람별 앨범을 만들고 사진을 보여 드려요.")
+                        Text("설정에서 Pholio의 사진 접근을 허용하면 사람별 앨범을 만들고 사진을 보여 드려요.")
                     } actions: {
                         Button("설정 열기") { PhotoAccess.openSettings() }
                             .buttonStyle(.prominent)
@@ -82,7 +82,7 @@ struct HomeView: View {
                     Button {
                         paywall = .upgrade
                     } label: {
-                        Label(pro.isPro ? "Folio Pro 사용 중" : "Folio Pro",
+                        Label(pro.isPro ? "Pholio Pro 사용 중" : "Pholio Pro",
                               systemImage: pro.isPro ? "checkmark.seal.fill" : "sparkles")
                     }
                     .accessibilityIdentifier("pro-button")
@@ -265,7 +265,7 @@ struct HomeView: View {
                         VStack(spacing: 10) {
                             Label(item.headline, systemImage: item.symbol)
                                 .font(.headline)
-                            Text("Folio Pro로 열어 보기")
+                            Text("Pholio Pro로 열어 보기")
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 7)
@@ -280,7 +280,7 @@ struct HomeView: View {
             }
             .buttonStyle(PressableStyle(scale: 0.98))
             .padding(.horizontal, 20)
-            .accessibilityLabel(Text("\(item.headline), Folio Pro로 열어 보기"))
+            .accessibilityLabel(Text("\(item.headline), Pholio Pro로 열어 보기"))
             .accessibilityIdentifier("locked-feature")
         }
     }

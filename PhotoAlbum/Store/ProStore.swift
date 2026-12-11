@@ -1,7 +1,7 @@
 import StoreKit
 import SwiftUI
 
-/// Folio Pro 구매 상태. 한 번 결제하는 비소모성 상품 하나만 다룬다.
+/// Pholio Pro 구매 상태. 한 번 결제하는 비소모성 상품 하나만 다룬다.
 ///
 /// - 구매 여부의 근거는 StoreKit의 `Transaction.currentEntitlements`다. 마지막으로 확인한 값은
 ///   앱을 켤 때 잠깐 잠금 화면이 번쩍이지 않도록 기기에 기억해 두고, 실행할 때마다 다시 확인한다.
@@ -11,7 +11,7 @@ final class ProStore: ObservableObject {
     static let shared = ProStore()
 
     /// App Store Connect의 상품 ID와 같아야 한다.
-    nonisolated static let productID = "folio.pro"
+    nonisolated static let productID = "pholio.pro"
     /// 무료로 만들 수 있는 앨범 수. 사람과 이어진 인물 앨범은 세지 않는다(무료 인물 1명은 이 한도와 따로).
     /// 이미 더 많이 가진 앨범은 그대로 쓸 수 있다.
     nonisolated static let freeAlbumLimit = 5
@@ -206,8 +206,8 @@ final class ProStore: ObservableObject {
     /// 복원 결과를 사용자에게 보여 줄 문장.
     func restoreMessage() async -> String {
         switch await restoreOutcome() {
-        case .restored: "Folio Pro를 다시 열었어요."
-        case .notFound: "이 Apple 계정으로 산 Folio Pro를 찾지 못했어요."
+        case .restored: "Pholio Pro를 다시 열었어요."
+        case .notFound: "이 Apple 계정으로 산 Pholio Pro를 찾지 못했어요."
         case .failed: "App Store에 연결하지 못했어요. 인터넷 연결과 Apple 계정 로그인을 확인한 뒤 다시 시도해 주세요."
         }
     }

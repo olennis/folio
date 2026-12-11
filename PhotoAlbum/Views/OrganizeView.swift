@@ -69,7 +69,7 @@ struct OrganizeView: View {
                     ContentUnavailableView {
                         Label("사진에 접근할 수 없어요", systemImage: "lock")
                     } description: {
-                        Text("설정에서 Folio의 사진 접근을 허용하면 정리할 사진이 여기에 보여요.")
+                        Text("설정에서 Pholio의 사진 접근을 허용하면 정리할 사진이 여기에 보여요.")
                     } actions: {
                         Button("설정 열기") {
                             if let url = URL(string: UIApplication.openSettingsURLString) {

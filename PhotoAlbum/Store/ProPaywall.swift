@@ -1,7 +1,7 @@
 import StoreKit
 import SwiftUI
 
-/// Folio Pro 결제 화면. 어디서 열렸는지에 따라 첫 문장만 바뀐다.
+/// Pholio Pro 결제 화면. 어디서 열렸는지에 따라 첫 문장만 바뀐다.
 struct ProPaywall: View {
     enum Reason: String, Identifiable {
         case albumLimit, suggestions, memories, morePeople, secretAlbum, upgrade
@@ -49,7 +49,7 @@ struct ProPaywall: View {
                     Button("닫기", systemImage: "xmark") { dismiss() }
                 }
             }
-            .alert("Folio Pro", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            .alert("Pholio Pro", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("확인", role: .cancel) {}
             } message: {
                 Text(notice ?? "")
@@ -78,7 +78,7 @@ struct ProPaywall: View {
                 .frame(width: 72, height: 72)
                 .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .accessibilityHidden(true)
-            Text("Folio Pro")
+            Text("Pholio Pro")
                 .font(.largeTitle.bold())
             Text(store.isPro ? "Pro를 쓰고 있어요. 고맙습니다." : reason.headline)
                 .font(.body)
@@ -95,7 +95,7 @@ struct ProPaywall: View {
             row("clock.arrow.circlepath", "사람별 지난 오늘", "‘2년 전 오늘의 하온’처럼 몇 년 전 오늘의 앨범을 홈에 꺼내 드려요.")
             row("sparkles", "앨범 추천", "사진을 넣을 때 날짜와 장소가 맞는 앨범을 먼저 보여 드려요.")
             row("lock.fill", "비밀 앨범", "고른 앨범을 잠가 두고 Face ID나 기기 암호로 열어요. 잠긴 앨범은 홈과 추천에 나오지 않아요.")
-            row("checkmark.seal", "한 번 결제", "구독이 아니에요. 가족 공유로 가족과 함께 쓸 수 있어요.")
+            row("checkmark.seal", "한 번 결제", "구독이 아니에요. 한 번 결제하면 계속 쓸 수 있어요.")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -178,7 +178,7 @@ struct ProPaywall: View {
         Task {
             switch await store.restoreOutcome() {
             case .restored: unlockedCount += 1
-            case .notFound: notice = "이 Apple 계정으로 산 Folio Pro를 찾지 못했어요."
+            case .notFound: notice = "이 Apple 계정으로 산 Pholio Pro를 찾지 못했어요."
             case .failed: notice = "App Store에 연결하지 못했어요. 인터넷 연결과 Apple 계정 로그인을 확인한 뒤 다시 시도해 주세요."
             }
         }

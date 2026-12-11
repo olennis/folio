@@ -260,7 +260,7 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "캠핑 모음")).firstMatch.exists)
     }
 
-    // MARK: Folio Pro
+    // MARK: Pholio Pro
 
     /// 앱을 주어진 실행 인자로 다시 켜고 보관함으로 간다.
     private func relaunch(_ arguments: [String]) {
@@ -527,7 +527,7 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.switches["people-toggle"].waitForExistence(timeout: 5))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["settings-privacy"].tap()
-        XCTAssertTrue(app.staticTexts["Folio 개인정보 처리방침"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pholio 개인정보 처리방침"].waitForExistence(timeout: 5))
         shot("34-privacy")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         app.buttons["완료"].tap()
@@ -634,7 +634,7 @@ final class PhotoAlbumUITests: XCTestCase {
 
         app.tabBars.firstMatch.buttons["홈"].tap()
         XCTAssertTrue(app.buttons["pro-button"].waitForExistence(timeout: 5))
-        XCTAssertEqual(app.buttons["pro-button"].label, "Folio Pro 사용 중")
+        XCTAssertEqual(app.buttons["pro-button"].label, "Pholio Pro 사용 중")
         app.tabBars.firstMatch.buttons["보관함"].tap()
         deleteAlbums(created)
     }

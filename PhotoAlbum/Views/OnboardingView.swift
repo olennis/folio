@@ -1,7 +1,7 @@
 import Photos
 import SwiftUI
 
-/// 처음 켤 때 한 번. 사진 권한을 묻기 전에 Folio가 무엇을 하는지 알리고, 인물 찾기를 켤지 받는다.
+/// 처음 켤 때 한 번. 사진 권한을 묻기 전에 Pholio가 무엇을 하는지 알리고, 인물 찾기를 켤지 받는다.
 @MainActor
 final class Onboarding: ObservableObject {
     static let shared = Onboarding()
@@ -48,7 +48,7 @@ struct OnboardingView: View {
             ContentUnavailableView {
                 Label("사진 접근이 필요해요", systemImage: "photo.badge.exclamationmark")
             } description: {
-                Text("Folio는 사진 보관함의 사진으로 사람별 앨범을 만들어요. 설정에서 사진 접근을 허용하면 바로 시작할 수 있어요. 사진은 이 iPhone 밖으로 보내지 않아요.")
+                Text("Pholio는 사진 보관함의 사진으로 사람별 앨범을 만들어요. 설정에서 사진 접근을 허용하면 바로 시작할 수 있어요. 사진은 이 iPhone 밖으로 보내지 않아요.")
             }
             VStack(spacing: 10) {
                 Button { PhotoAccess.openSettings() } label: {

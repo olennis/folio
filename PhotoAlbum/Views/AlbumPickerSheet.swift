@@ -100,7 +100,7 @@ struct AlbumChoiceList: View {
                             Button { paywall = .suggestions } label: {
                                 LockedRow(
                                     title: "날짜·장소가 맞는 앨범 \(suggestions.count)개",
-                                    detail: "Folio Pro에서 추천 앨범을 볼 수 있어요"
+                                    detail: "Pholio Pro에서 추천 앨범을 볼 수 있어요"
                                 )
                             }
                             .buttonStyle(.plain)

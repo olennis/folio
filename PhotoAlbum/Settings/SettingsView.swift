@@ -9,7 +9,7 @@ enum AppLinks {
     static let terms = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")!
 }
 
-/// 앱 설정: 인물 찾기(얼굴 데이터 끄기·지우기), Folio Pro, 개인정보 처리방침, 문의, 오픈소스 고지, 버전.
+/// 앱 설정: 인물 찾기(얼굴 데이터 끄기·지우기), Pholio Pro, 개인정보 처리방침, 문의, 오픈소스 고지, 버전.
 /// 상태와 상관없이 홈에서 언제나 들어올 수 있다. 처음 켤 때 안내의 "언제든 끄고 지울 수 있어요"를 지키는 곳이다.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -36,14 +36,14 @@ struct SettingsView: View {
                     Text("얼굴 분석은 이 iPhone 안에서만 해요. 끄면 저장된 얼굴 데이터를 모두 지워요.")
                 }
 
-                Section("Folio Pro") {
+                Section("Pholio Pro") {
                     Button {
                         paywall = .upgrade
                     } label: {
                         LabeledContent {
                             Text(pro.isPro ? "사용 중" : "보기")
                         } label: {
-                            Label("Folio Pro", systemImage: pro.isPro ? "checkmark.seal.fill" : "sparkles")
+                            Label("Pholio Pro", systemImage: pro.isPro ? "checkmark.seal.fill" : "sparkles")
                         }
                     }
                     .foregroundStyle(.primary)
@@ -81,7 +81,7 @@ struct SettingsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("완료") { dismiss() } } }
             .sheet(item: $paywall) { ProPaywall(reason: $0) }
-            .alert("Folio Pro", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            .alert("Pholio Pro", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
                 Button("확인", role: .cancel) {}
             } message: {
                 Text(notice ?? "")

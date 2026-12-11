@@ -1,7 +1,8 @@
-# Folio 출시 체크리스트
+# Pholio 출시 체크리스트
 
 App Store에 1.0을 올리기까지 남은 일. 끝낸 항목은 아래 "끝낸 일"로 옮긴다.
 처음 정리한 날: 2026-11-18
+2026-12-11 결정 반영: 앱 이름을 Pholio로 변경(App Store 이름 Pholio, 번들 ID dev.dh.pholio), 출시 지역 대한민국만, pholio.pro 3,900원·가족 공유 끄기, 문의 이메일 olennis0217@gmail.com, 부제·설명·키워드·카테고리(사진 및 비디오)·연령 등급 4+·브랜드 색 주황 계열.
 
 ## 남은 일
 
@@ -11,24 +12,25 @@ App Store에 1.0을 올리기까지 남은 일. 끝낸 항목은 아래 "끝낸 
   - 지금 맥에는 개발용 인증서(`Apple Development`)만 있고, 프로젝트에 `DEVELOPMENT_TEAM`이 없다.
   - 가입 후 Xcode → Signing & Capabilities에서 팀을 고르면 된다(서명 방식은 이미 Automatic).
 - [ ] **App Store 이름 확인**
-  - App Store 이름은 전 세계에서 하나뿐이라 "Folio"는 이미 쓰이고 있을 가능성이 높다.
-  - App Store Connect에서 앱을 만들 때 확인하고, 막히면 "Folio – 앨범 사진첩"처럼 부제를 붙인다.
-  - 홈 화면 이름(`CFBundleDisplayName = Folio`)은 App Store 이름과 달라도 된다.
-- [ ] **번들 ID 확정** (지금 `dev.dh.sajincheop`)
-  - 처음 올린 뒤에는 바꿀 수 없다. 예: `dev.dh.folio`.
-  - 바꾸면 시뮬레이터·기기에 새 앱으로 깔려 기존 앨범 데이터가 보이지 않는다(출시 전이라 괜찮다).
-  - 테스트 타깃(`.tests`, `.uitests`)의 번들 ID도 함께 바꾼다.
+  - 결정(2026-12-11 이름 변경): App Store 이름은 "Pholio"로 한다.
+  - Pholio는 App Store에서 같은 이름 앱을 찾지 못했고 가장 가까운 건 Phollio이며, 실제 사용 가능 여부는 App Store Connect 등록 때 확정된다.
+  - App Store Connect에서 앱을 만들 때 최종 확인한다.
+  - 홈 화면 이름(`CFBundleDisplayName = Pholio`)은 App Store 이름과 달라도 된다.
+- [x] **번들 ID 확정**: `dev.dh.pholio`(2026-12-11 Pholio 이름 변경 결정). 테스트 타깃은 `dev.dh.pholio.tests`, `dev.dh.pholio.uitests`.
+  - 처음 올린 뒤에는 바꿀 수 없다. App Store Connect에서 앱을 만들 때 이 ID로 등록한다.
+  - 옛 ID(`dev.dh.sajincheop` 등 이름 변경 전 ID)로 깔린 시뮬레이터·기기의 앱은 다른 앱으로 남아, 새 앱에서는 그 앨범 데이터가 보이지 않는다(출시 전이라 괜찮다).
+    옛 앱은 지워도 된다.
 
-### A-2. Folio Pro 인앱 결제 — 계정이 생긴 뒤
+### A-2. Pholio Pro 인앱 결제 — 계정이 생긴 뒤
 
 앱 쪽 구현은 끝났다(`PhotoAlbum/Store/`). App Store Connect에서 다음을 해야 실제로 팔 수 있다.
 
 - [ ] **유료 앱 계약(Paid Apps Agreement)** 동의, **은행 계좌와 세금 정보** 입력. 이게 없으면 인앱 결제 상품이 앱에 나타나지 않는다.
 - [ ] **인앱 결제 상품 만들기**
   - 유형: 비소모성(Non-Consumable)
-  - 상품 ID: `folio.pro` (`ProStore.productID`와 같아야 한다. 한 번 쓰면 다시 쓸 수 없다)
-  - 가격: 2,000원(티어는 App Store Connect에서 2,000원에 맞는 것으로. 테스트용 `Folio.storekit`과 맞춰 둠). 이름 "Folio Pro", 설명은 `Folio.storekit`의 것.
-  - 가족 공유: 켬(결제 화면이 "가족 공유로 함께 쓸 수 있어요"라고 안내한다. 끄면 문구도 고친다).
+  - 상품 ID: `pholio.pro` (`ProStore.productID`와 같아야 한다. 한 번 쓰면 다시 쓸 수 없다)
+  - 가격: 3,900원(2026-12-11 결정. 티어는 App Store Connect에서 3,900원에 맞는 것으로). 이름 "Pholio Pro", 설명은 `Pholio.storekit`의 것.
+  - 가족 공유: 끄기(2026-12-11 결정. 결제 화면이 "가족 공유로 함께 쓸 수 있어요"라고 안내하므로 문구도 고친다).
   - 심사용 스크린샷: 결제 화면(`mockup/screenshots/ui-14-paywall.png` 같은 화면을 실제 기기 크기로).
 - [ ] **첫 버전과 함께 심사 제출**: 처음 만든 인앱 결제 상품은 앱 버전 심사에 함께 붙여 낸다.
 - [ ] **샌드박스 테스터로 실기기 구매·복원 확인**(App Store Connect → 사용자 및 액세스 → 샌드박스).
@@ -43,7 +45,7 @@ App Store에 1.0을 올리기까지 남은 일. 끝낸 항목은 아래 "끝낸 
   Pro가 사라져도 이미 잠근 앨범은 잠긴 채로 두고, 열거나 풀 수는 있다. 기기 암호가 없으면 갇히지 않게 그냥 연다.
   무료 사용자에게는 추천이 실제로 있을 때만 잠긴 미리보기를 보여 준다.
 
-Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → Run → Options → StoreKit Configuration에서 `Folio.storekit`을 고른다.
+Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → Run → Options → StoreKit Configuration에서 `Pholio.storekit`을 고른다.
 공유 스킴에는 넣지 않았다. 넣으면 `xcodebuild test`로 단위·UI 테스트를 한꺼번에 돌릴 때 Xcode의 로컬 StoreKit 서버와
 단위 테스트의 `SKTestSession`이 부딪혀 구매 테스트가 실패한다. 단위 테스트(`ProStoreTests`)는 스킴과 상관없이 이 파일로 구매·환불·복원을 확인한다.
 
@@ -69,7 +71,7 @@ Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → R
 - [ ] **백그라운드 작업**: 충전 중 `BGProcessingTask`(`<번들 ID>.people-index`)로 이어 가는지. 작업 ID는 번들 ID를 따라가므로
   (`Info.plist`의 `$(PRODUCT_BUNDLE_IDENTIFIER).people-index`) 번들 ID를 바꿔도 따로 고칠 곳이 없다.
   Xcode 디버거에서 `e -l objc -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"<번들 ID>.people-index"]`로 바로 띄워 볼 수 있다
-  (지금 번들 ID면 `dev.dh.sajincheop.people-index`). 시간이 다 되면 바로 멈추고 남은 사진이 있으면 다시 맡기는지도 본다.
+  (지금 번들 ID면 `dev.dh.pholio.people-index`). 시간이 다 되면 바로 멈추고 남은 사진이 있으면 다시 맡기는지도 본다.
 - 개인정보: 얼굴 상자·임베딩(숫자 128개)·이름은 `Application Support/People/people.store`에만 두고 백업에서 뺀다. 서버로 보내지 않는다.
   사진 접근 권한 문구에 적었고, 개인정보 처리방침에도 적는다. 개인정보 라벨은 그대로 "데이터를 수집하지 않음".
 - 오픈소스 고지: 설정 → 오픈소스 고지와 인물 설정 화면에 dlib 모델 출처(퍼블릭 도메인)를 적었다.
@@ -106,14 +108,18 @@ Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → R
 - [ ] **개인정보 처리방침 URL**과 **지원 URL**: 모든 앱에 필수.
   처리방침 본문은 `PhotoAlbum/Settings/PrivacyPolicy.md`에 있다(앱 안 설정 → 개인정보 처리방침이 같은 파일을 보여 준다).
   이 파일을 GitHub Pages 등에 올리고, 받은 주소를 App Store Connect와 `AppLinks.privacyPolicy`(`SettingsView.swift`)에 넣는다.
-  지원 URL(또는 지원 이메일)을 정하면 `AppLinks.support`에 넣는다. 넣으면 설정에 "문의하기"가 나타난다.
-- [ ] **앱 정보**: 부제, 설명, 키워드, 카테고리(사진 및 비디오), 연령 등급 설문.
+  지원 이메일은 olennis0217@gmail.com(2026-12-11 결정)으로 정했다. 지원 URL(또는 이 지원 이메일)을 `AppLinks.support`에 넣는다. 넣으면 설정에 "문의하기"가 나타난다.
+- [ ] **앱 정보**(2026-12-11 결정):
+  - 부제: 사람별로 정리하는 사진첩
+  - 설명: "iOS 사진첩은 앨범을 내 마음대로 나누고 정리하기가 불편합니다. Pholio는 원하는 대로 앨범을 만들고, 사진을 자유롭게 나누고, 찾기 쉽게 정리할 수 있는 사진첩입니다. 사람별로 모아보는 인물 앨범도 되고, 소중한 사진은 비밀 앨범에 Face ID로 안전하게 보관할 수 있습니다. 무료로 시작할 수 있고, Pro(pholio.pro, 3,900원)로 더 넓게 정리할 수 있습니다."
+  - 키워드: 사진첩, 앨범 정리, 인물 앨범, 비밀 앨범, 사진 정리
+  - 카테고리: 사진 및 비디오 / 연령 등급: 4+ / 출시 지역: 대한민국만 / 브랜드 색: 주황 계열로 통일
 - [ ] **개인정보 라벨**: "데이터를 수집하지 않음"(`PrivacyInfo.xcprivacy`와 같게).
 - [ ] **심사 메모**(초안):
   - 사진 권한이 필요하다. 얼굴 분석은 기기 안(Vision + Core ML)에서만 하고 아무것도 서버로 보내지 않는다.
   - 처음 켜면 안내 → 사진 권한 → 인물 찾기 동의. 같은 사람의 얼굴이 나온 사진이 10장 이상 있어야 그 사람의
     인물 앨범 제안이 뜬다(`AutoClassifier.Thresholds.personMinimum`). 분석은 앱을 켜 둔 동안과 충전 중 백그라운드에서 한다(장당 약 0.1초).
-  - 인물 제안에서 "누구예요?"에 이름을 적으면 인물 앨범이 생긴다. 두 번째 사람부터, 그리고 앨범 6개째부터 Folio Pro 결제 화면이 뜬다.
+  - 인물 제안에서 "누구예요?"에 이름을 적으면 인물 앨범이 생긴다. 두 번째 사람부터, 그리고 앨범 6개째부터 Pholio Pro 결제 화면이 뜬다.
   - 심사용 기기에 얼굴 사진이 적을 수 있으니 흐름을 찍은 짧은 영상을 함께 낸다.
 
 ## 끝낸 일

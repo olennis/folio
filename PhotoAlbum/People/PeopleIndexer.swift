@@ -135,7 +135,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
     static let shared = PeopleIndexer()
     /// Info.plist의 `BGTaskSchedulerPermittedIdentifiers`(`$(PRODUCT_BUNDLE_IDENTIFIER).people-index`)와 같은 값.
     /// 번들 ID를 바꾸면 두 곳이 함께 바뀐다.
-    nonisolated static let backgroundTaskID = (Bundle.main.bundleIdentifier ?? "dev.dh.sajincheop") + ".people-index"
+    nonisolated static let backgroundTaskID = (Bundle.main.bundleIdentifier ?? "dev.dh.pholio") + ".people-index"
     /// 사진 불러오기와 얼굴 분석. iCloud 원본을 받는 동기 요청이 Swift 동시성 스레드를 오래 잡지 않게 따로 돈다.
     nonisolated private static let workQueue = DispatchQueue(label: "folio.people-index", qos: .utility)
 

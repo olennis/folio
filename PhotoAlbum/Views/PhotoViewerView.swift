@@ -18,6 +18,8 @@ struct PhotoViewerView: View {
     /// 슬라이드쇼가 돌고 있는지.
     @State private var playing = false
     @State private var linkCache = OrderedLinksCache()
+    /// 보던 사진의 자리. 보던 사진이 앱 밖에서 지워져 빠지면 같은 자리(다음 사진)로 간다.
+    @State private var lastIndex = 0
 
     private var store: AlbumStore { AlbumStore(context: context) }
     private var links: [AlbumPhoto] {
@@ -85,6 +87,12 @@ struct PhotoViewerView: View {
         .statusBarHidden(chromeHidden)
         .environment(\.colorScheme, .dark)
         .sheet(item: $editingAlbumsOf) { AlbumPickerSheet(photo: $0) }
+        // 보던 사진이 빠진 순간에는 기록하지 않는다(찾지 못하면 nil).
+        .onChange(of: links.firstIndex { $0.id == currentID }) { _, found in if let found { lastIndex = found } }
+        .onChange(of: links.map(\.id)) { _, ids in
+            guard let currentID, !ids.isEmpty, !ids.contains(currentID) else { return }
+            self.currentID = ids[min(lastIndex, ids.count - 1)]
+        }
         .onChange(of: links.isEmpty) { _, isEmpty in
             // 마지막 사진까지 빠지면 닫는다. 실행 취소는 앨범 화면에서 이어서 할 수 있다.
             if isEmpty { dismiss() }
@@ -178,7 +186,7 @@ struct PhotoViewerView: View {
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
-                        .background(.white.opacity(0.18), in: Capsule())
+                        .photoLabel(cornerRadius: 14)
                 }
             }
             .foregroundStyle(.white)

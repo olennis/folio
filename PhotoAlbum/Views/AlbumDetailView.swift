@@ -78,6 +78,9 @@ struct AlbumDetailView: View {
             }
         }
         .overlay(alignment: .bottom) { undoBanner.padding(.bottom, 84) }
+        // iOS 26.1 미만에서 직접 띄우는 미니 바는 이 화면의 사진 줄을 가린다(밀어 올린 화면의 안전 영역에 반영되지 않음).
+        // 이미 앨범 안이라 돌아갈 곳도 겹치므로 이 화면에서는 숨긴다.
+        .hidesLegacyMiniBar()
         .onChange(of: currentID) { _, id in follow(id) }
         .navigationTitle(album.title)
         .navigationBarTitleDisplayMode(.large)

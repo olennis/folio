@@ -24,4 +24,30 @@ extension View {
             background(.ultraThinMaterial, in: shape)
         }
     }
+
+    /// 사진 위에 놓는 작은 라벨(앨범 이름 칩 등). 평소에는 `labelGlass`, "투명도 줄이기"면 불투명 검정,
+    /// "대비 증가"면 테두리를 더한다. 밝은 사진 위에서도 흰 글자가 읽히게 한다.
+    func photoLabel(cornerRadius: CGFloat) -> some View {
+        modifier(PhotoLabelBackground(cornerRadius: cornerRadius))
+    }
+}
+
+private struct PhotoLabelBackground: ViewModifier {
+    let cornerRadius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        Group {
+            if reduceTransparency {
+                content.background(Color.black, in: shape)
+            } else {
+                content.labelGlass(cornerRadius: cornerRadius).environment(\.colorScheme, .dark)
+            }
+        }
+        .overlay {
+            if contrast == .increased { shape.strokeBorder(.white.opacity(0.8), lineWidth: 1) }
+        }
+    }
 }

@@ -78,6 +78,12 @@ final class ProStore: ObservableObject {
 
     deinit { updates?.cancel() }
 
+    #if DEBUG
+    /// 개발용 강제 값(`-forcePro`)으로 정해졌는지. 실제 구매·영수증과 상관없는 개발 전용 오버라이드다.
+    /// 설정 화면이 이 사실을 표시한다. 출시(Release) 빌드에는 이 속성 자체가 없다.
+    var isForcedForDevelopment: Bool { forced != nil }
+    #endif
+
     /// 앱을 켤 때 한 번 부른다. 거래 소식을 듣기 시작하고, 구매 여부와 가격을 불러온다.
     func start() {
         guard updates == nil else { return }

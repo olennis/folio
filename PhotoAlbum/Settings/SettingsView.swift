@@ -36,7 +36,7 @@ struct SettingsView: View {
                     Text("얼굴 분석은 이 iPhone 안에서만 해요. 끄면 저장된 얼굴 데이터를 모두 지워요.")
                 }
 
-                Section("Pholio Pro") {
+                Section {
                     Button {
                         paywall = .upgrade
                     } label: {
@@ -52,6 +52,16 @@ struct SettingsView: View {
                             .disabled(pro.isWorking)
                             .accessibilityIdentifier("settings-restore")
                     }
+                } header: {
+                    Text("Pholio Pro")
+                } footer: {
+                    #if DEBUG
+                    if pro.isForcedForDevelopment {
+                        // 개발 빌드에서만 보인다. 결제로 켠 Pro와 헷갈리지 않게 한다.
+                        Text("개발용 강제 값(-forcePro)으로 \(pro.isPro ? "켜져" : "꺼져") 있어요. 실제 구매와 상관없고 출시 빌드에는 없어요.")
+                            .accessibilityIdentifier("settings-pro-forced")
+                    }
+                    #endif
                 }
 
                 Section("정보") {

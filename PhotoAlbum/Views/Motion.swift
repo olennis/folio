@@ -11,6 +11,21 @@ enum Motion {
     /// 동작 줄이기 설정일 때. 미끄러짐 대신 짧은 전환.
     static let reduced = Animation.easeInOut(duration: 0.2)
 
+    /// 손을 뗀 속도를 이어받는 스프링. 넘길 때는 `flick`처럼 살짝 튀고, 제자리로 돌아갈 때는 `settle`처럼 튀지 않는다.
+    static func release(flipped: Bool, velocity: Double) -> Animation {
+        flipped
+            ? .interpolatingSpring(Spring(response: 0.35, dampingRatio: 0.8), initialVelocity: velocity)
+            : .interpolatingSpring(Spring(response: 0.4, dampingRatio: 1.0), initialVelocity: velocity)
+    }
+
+    /// 손가락 속도(pt/s)를 스프링의 상대 속도(남은 거리 1에 대한 초당 비율)로 바꾼다. 남은 거리가 거의 없으면 0.
+    /// 너무 빠른 값은 한 번에 튀어 나가지 않게 자른다.
+    static func relativeVelocity(_ velocity: CGFloat, from current: CGFloat, to target: CGFloat) -> Double {
+        let distance = target - current
+        guard abs(distance) > 1 else { return 0 }
+        return min(max(Double(velocity / distance), -10), 30)
+    }
+
     /// 경계를 넘어 끌 때의 저항. 멀리 끌수록 덜 따라온다.
     static func rubberBand(_ overshoot: CGFloat, dimension: CGFloat, constant: CGFloat = 0.55) -> CGFloat {
         guard dimension > 0 else { return 0 }

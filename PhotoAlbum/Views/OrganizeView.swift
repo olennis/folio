@@ -7,6 +7,7 @@ import SwiftUI
 /// "모든 사진"으로 바꾸면 이미 앨범에 든 사진도 보여서 한 사진을 여러 앨범(2024년, 제주 여행)에 넣을 수 있다.
 struct OrganizeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// 사진이 앨범에 들어가거나 빠질 때 다시 구하려고 지켜본다. 이미 앨범에 든 사진을 다른 앨범에 넣어도 바뀐다.
     @Query private var links: [AlbumPhoto]
     @ObservedObject private var access = PhotoAccess.shared
@@ -39,7 +40,15 @@ struct OrganizeView: View {
     @State private var showAlbums = false
     /// 크게 보고 있는 사진.
     @State private var viewing: ViewingPhoto?
+    /// 크게 보는 사진. 닫을 때 이 칸으로 줄어든다(앨범 화면과 같은 줌 전환).
+    @State private var zoomID: String?
+    @Namespace private var zoom
     @State private var addedCount = 0
+    /// 지우기 요청이 도는 중. 두 번 눌러 확인 창이 겹치지 않게 한다.
+    @State private var deleting = false
+    /// 지운 뒤 아래에 잠깐 띄우는 안내.
+    @State private var notice: String?
+    @State private var deletedCount = 0
 
     // 꾹 눌러 끌어 고르기. 손가락이 있는 곳은 화면 전체 좌표로 받고, 격자 위치를 빼서 칸을 찾는다.
     @State private var isPressing = false
@@ -113,27 +122,59 @@ struct OrganizeView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if !selected.isEmpty {
-                    VStack(spacing: 8) {
-                    personChips
-                    Button {
-                        showAlbums = true
-                    } label: {
-                        Text("\(selected.count)장 앨범에 넣기")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 28)
+                VStack(spacing: 8) {
+                    if let notice {
+                        DeletionNotice(text: notice)
+                            .padding(.horizontal, 20)
+                            .transition(.opacity)
                     }
-                    .buttonStyle(.prominent)
-                    .buttonBorderShape(.capsule)
-                    .padding(.horizontal, 20)
+                    if !selected.isEmpty {
+                        VStack(spacing: 8) {
+                            personChips
+                            // 접근성 글자 크기에서는 두 버튼을 위아래로 쌓아 글자를 줄이지 않는다.
+                            let layout = typeSize.isAccessibilitySize
+                                ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
+                            layout {
+                                DeleteCircleButton(count: selected.count, disabled: deleting) {
+                                    delete(items.filter { selected.contains($0) })
+                                }
+                                Button {
+                                    showAlbums = true
+                                } label: {
+                                    Text("\(selected.count)장 앨범에 넣기")
+                                        .font(.headline)
+                                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                                        .multilineTextAlignment(.center)
+                                        .frame(maxWidth: .infinity, minHeight: 28)
+                                }
+                                .buttonStyle(.prominent)
+                                .buttonBorderShape(.capsule)
+                            }
+                            .padding(.horizontal, 20)
+                        }
+                        .transition(.opacity.combined(with: .offset(y: 16)))
                     }
-                    .padding(.bottom, 8)
-                    .transition(.opacity.combined(with: .offset(y: 16)))
                 }
+                .padding(.bottom, selected.isEmpty && notice == nil ? 0 : 8)
             }
+            .animation(reduceMotion ? Motion.reduced : Motion.settle, value: notice)
+            // 안내는 몇 초 뒤 스스로 사라진다. VoiceOver에는 바로 읽어 준다.
+            .task(id: notice) {
+                guard let notice else { return }
+                AccessibilityNotification.Announcement(notice).post()
+                try? await Task.sleep(for: .seconds(6))
+                if self.notice == notice { self.notice = nil }
+            }
+            // 지우기는 "좋은 일"이 아니라 성공 진동 대신 가볍게 알린다.
+            .sensoryFeedback(.impact(weight: .light), trigger: deletedCount)
             .animation(reduceMotion ? Motion.reduced : Motion.settle, value: selected.isEmpty)
             .fullScreenCover(item: $viewing) { photo in
-                OrganizePhotoViewer(items: items, albumNames: albumNames, selected: $selected, currentID: photo.id)
+                OrganizePhotoViewer(
+                    items: items, albumNames: albumNames, selected: $selected, currentID: photo.id,
+                    onDelete: { await performDelete($0) },
+                    onCurrentChange: { zoomID = $0 }
+                )
+                .zoomDestination(id: zoomID, in: zoom)
             }
             .sheet(isPresented: $showAlbums) {
                 AddToAlbumsSheet(assetIDs: items.filter { selected.contains($0) }) {
@@ -157,9 +198,15 @@ struct OrganizeView: View {
             .onReceive(PeopleIndexer.shared.$revision.debounce(for: .seconds(2), scheduler: RunLoop.main)) { _ in
                 Task { await loadPeople() }
             }
+            // 사진 앱 등에서 사진을 지우거나 넣었으면 다시 읽는다(지운 사진이 빈 칸으로 남지 않게).
+            .onReceive(NotificationCenter.default.publisher(for: .photoLibrarySettled)) { _ in
+                if loaded { reloadToken += 1 }
+            }
             // 다른 앱에서 사진이 늘었을 수 있으니 탭에 들어올 때마다 다시 본다.
             .onAppear { if loaded { reloadToken += 1 } }
         }
+        // 고르는 중에는 아래 바가 자리를 쓰므로 iOS 26.1 미만의 미니 바를 숨긴다.
+        .hidesLegacyMiniBar(!selected.isEmpty)
     }
 
     private func grid(_ items: [String]) -> some View {
@@ -179,6 +226,10 @@ struct OrganizeView: View {
             // 끌어서 고르는 동안에는 손가락이 화면을 밀지 않는다. 끝으로 가면 대신 저절로 넘긴다.
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { geometry.viewport = $0 }
             .sensoryFeedback(.selection, trigger: dragTicks)
+            // 크게 보며 넘긴 사진의 칸을 화면에 둔다. 닫을 때 그 칸으로 줄어든다.
+            .onChange(of: zoomID) { _, id in
+                if viewing != nil, let id { proxy.scrollTo(id, anchor: .center) }
+            }
             // 순서를 바꾸면 새 순서의 처음부터 본다.
             .onChange(of: oldestFirst) { _, _ in
                 if let first = self.items.first { proxy.scrollTo(first, anchor: .top) }
@@ -223,6 +274,7 @@ struct OrganizeView: View {
             }
             .background {
                 ScrollLongPress(
+                    quickStart: !selected.isEmpty,
                     shouldBegin: { [geometry] in geometry.grid.contains($0) },
                     onChange: { location in
                         isPressing = true
@@ -328,6 +380,7 @@ struct OrganizeView: View {
         return Button {
             guard Date.now >= ignoreTapsUntil else { return }
             if selected.isEmpty {
+                zoomID = id
                 viewing = ViewingPhoto(id: id)
             } else {
                 toggle(id)
@@ -367,6 +420,8 @@ struct OrganizeView: View {
             .accessibilityLabel(Text(isOn ? "선택 해제" : "선택"))
             .accessibilityIdentifier("unsorted-select")
         }
+        // 누른 칸에서 커지며 열리고, 아래로 끌어 닫으면 보던 사진의 칸으로 돌아간다.
+        .zoomSource(id: Optional(id), in: zoom, cornerRadius: 0)
     }
 
     private func toggle(_ id: String) {
@@ -479,6 +534,37 @@ struct OrganizeView: View {
         selected.formIntersection(next)
     }
 
+    private func delete(_ ids: [String]) {
+        Task { await performDelete(ids) }
+    }
+
+    /// 사진 보관함에서 지운다(iOS 확인 창). 지웠으면 목록과 선택에서 바로 빼고 안내를 띄운다.
+    /// 취소면 아무것도 바꾸지 않는다(선택도 그대로).
+    @discardableResult
+    private func performDelete(_ ids: [String]) async -> PhotoDeletionOutcome {
+        guard !deleting, !ids.isEmpty else { return .cancelled }
+        deleting = true
+        defer { deleting = false }
+        let outcome = await PhotoDeleter().delete(ids, store: AlbumStore(context: context))
+        if case let .deleted(gone, _) = outcome {
+            let removed = Set(gone)
+            libraryIDs.removeAll(where: removed.contains)
+            for id in removed { albumNames[id] = nil }
+            selected = Self.selection(selected, after: outcome)
+            updateItems()
+            deletedCount += 1
+            reloadToken += 1
+        }
+        notice = outcome.message ?? notice
+        return outcome
+    }
+
+    /// 지운 뒤 남길 선택. 지운 사진만 빼고, 잠겨서 뺀 사진과 취소한 선택은 그대로 둔다.
+    static func selection(_ selected: Set<String>, after outcome: PhotoDeletionOutcome) -> Set<String> {
+        guard case let .deleted(ids, _) = outcome else { return selected }
+        return selected.subtracting(ids)
+    }
+
     private func load() async {
         guard access.status == .authorized || access.status == .limited else {
             loaded = access.status != .notDetermined
@@ -506,6 +592,51 @@ struct OrganizeView: View {
         yearMarks = YearMark.marks(for: items, years: years)
         updateItems()
         loaded = true
+    }
+}
+
+/// 정리 탭 아래 바의 지우기 버튼. "앨범에 넣기"가 주 동작이라 채우지 않은 빨간 테두리 원으로 둔다.
+struct DeleteCircleButton: View {
+    let count: Int
+    var disabled = false
+    let action: () -> Void
+    /// 큰 글자에서 아이콘과 함께 원도 커진다.
+    @ScaledMetric(relativeTo: .title3) private var diameter: CGFloat = 50
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Image(systemName: "trash")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.red)
+                .frame(width: diameter, height: diameter)
+                .background(.regularMaterial, in: Circle())
+                .overlay(Circle().strokeBorder(Color.red.opacity(0.7), lineWidth: 1.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.5 : 1)
+        .accessibilityLabel("\(count)장 삭제")
+        .accessibilityHint("사진 보관함에서 지우고 최근 삭제된 항목으로 옮겨요")
+        .accessibilityIdentifier("organize-delete")
+    }
+}
+
+/// 지운 뒤 잠깐 보이는 안내.
+struct DeletionNotice: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).font(.footnote)
+        } icon: {
+            Image(systemName: "trash").foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("organize-delete-notice")
     }
 }
 

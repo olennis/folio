@@ -351,6 +351,13 @@ final class PeopleIndexer: NSObject, ObservableObject {
 
     // MARK: 사용자 보정(화면에서 부른다)
 
+    /// 앱에서 지운 사진의 얼굴을 바로 지운다. 다음 분석을 기다리지 않아 인물 수가 곧바로 맞는다.
+    func forget(assetIDs: Set<String>) async {
+        guard let store, !assetIDs.isEmpty else { return }
+        await store.remove(assetIDs: assetIDs)
+        revision += 1
+    }
+
     func rename(_ id: UUID, to name: String) async { await store?.rename(id, to: name); revision += 1 }
     func merge(_ source: UUID, into target: UUID) async { await merge([source], into: target) }
     func merge(_ sources: [UUID], into target: UUID) async {
@@ -365,6 +372,18 @@ final class PeopleIndexer: NSObject, ObservableObject {
         revision += 1
     }
     func exclude(faces: Set<UUID>, from person: UUID) async { await store?.exclude(faceIDs: faces, from: person); revision += 1 }
+    /// "이 사람 아님"을 하고, 되돌릴 때 쓸 직전 모습을 돌려준다.
+    func excludeUndoably(faces: Set<UUID>, from person: UUID) async -> FaceStore.ExclusionBackup? {
+        guard let store else { return nil }
+        let backup = await store.exclusionBackup(faceIDs: faces, from: person)
+        await store.exclude(faceIDs: faces, from: person)
+        revision += 1
+        return backup
+    }
+    func restore(_ backup: FaceStore.ExclusionBackup) async {
+        await store?.restore(backup)
+        revision += 1
+    }
     func setHidden(_ id: UUID, _ hidden: Bool) async { await store?.setHidden(id, hidden); revision += 1 }
     /// 사람을 인물 앨범과 잇는다. 무료 한도(`ProStore.freePersonLimit`)를 넘으면 잇지 않고 false.
     @discardableResult

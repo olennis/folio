@@ -460,6 +460,54 @@ actor FaceStore {
         save()
     }
 
+    /// "이 사람 아님" 직전 모습. 실행 취소하면 얼굴을 같은 사람에게 다시 붙이고 표시를 되돌린다.
+    /// 마지막 얼굴까지 빼서 사람이 지워졌어도 같은 ID로 다시 만든다.
+    struct ExclusionBackup: Sendable, Equatable {
+        let person: PersonBackup.State
+        /// 뺀 얼굴과, 그 얼굴이 빼기 전에 갖고 있던 "이 사람 아님" 목록.
+        let excludedByFace: [UUID: [UUID]]
+    }
+
+    /// `exclude`를 부르기 직전에 부른다. 빼려는 얼굴 가운데 그 사람의 것이 없으면 nil.
+    func exclusionBackup(faceIDs: Set<UUID>, from personID: UUID) -> ExclusionBackup? {
+        guard let person = person(personID) else { return nil }
+        let faces = person.faces.filter { faceIDs.contains($0.id) }
+        guard !faces.isEmpty else { return nil }
+        return ExclusionBackup(
+            person: .init(id: person.id, name: person.name, isHidden: person.isHidden, isConfirmed: person.isConfirmed,
+                          albumID: person.albumID, representativeFaceID: person.representativeFaceID),
+            excludedByFace: Dictionary(uniqueKeysWithValues: faces.map { ($0.id, $0.excludedPersonIDs) })
+        )
+    }
+
+    /// "이 사람 아님"을 되돌린다. 그 사이 다른 사람에게 묶인 얼굴도 다시 가져온다. 지워진 사진의 얼굴은 건너뛴다.
+    func restore(_ backup: ExclusionBackup) {
+        let target: Person
+        if let existing = person(backup.person.id) {
+            target = existing
+            target.isConfirmed = backup.person.isConfirmed
+        } else {
+            target = Person(name: backup.person.name)
+            target.id = backup.person.id
+            target.isHidden = backup.person.isHidden
+            target.isConfirmed = backup.person.isConfirmed
+            target.albumID = backup.person.albumID
+            target.representativeFaceID = backup.person.representativeFaceID
+            modelContext.insert(target)
+        }
+        let faces = (try? modelContext.fetch(FetchDescriptor<Face>())) ?? []
+        for face in faces {
+            guard let excluded = backup.excludedByFace[face.id] else { continue }
+            face.person = target
+            face.excludedPersonIDs = excluded
+        }
+        save()
+        dropEmptyPeople()
+        refreshRepresentatives()
+        sampleCache = [:]
+        save()
+    }
+
     /// "이 사람 아님": 얼굴을 사람에게서 떼고 다시는 그 사람에게 붙지 않게 한다.
     func exclude(faceIDs: Set<UUID>, from personID: UUID) {
         let faces = (try? modelContext.fetch(FetchDescriptor<Face>())) ?? []

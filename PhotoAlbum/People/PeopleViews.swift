@@ -80,6 +80,8 @@ struct PeopleView: View {
         .safeAreaInset(edge: .bottom) {
             if selecting { selectionBar }
         }
+        // 선택 막대와 겹치지 않게 고르는 동안 iOS 18 미니 바를 숨긴다(정리 탭과 같은 규칙).
+        .hidesLegacyMiniBar(selecting)
         .sheet(isPresented: $settings) { PeopleSettingsView() }
         .sheet(item: $merging) { request in
             MergePeopleSheet(sources: request.sources, candidates: request.candidates) {
@@ -227,23 +229,39 @@ struct PersonDetailView: View {
     @State private var addingToAlbums = false
     @State private var notice: String?
     @State private var paywall: ProPaywall.Reason?
+    /// 방금 한 "이 사람 아님". 배너가 떠 있는 동안 되돌릴 수 있다.
+    @State private var excluded: (backup: FaceStore.ExclusionBackup, count: Int)?
+    @State private var excludedToken = 0
+    /// 크게 보는 사진. 닫을 때 이 칸으로 줄어든다(앨범 화면과 같은 줌 전환).
+    @State private var zoomID: String?
+    @Namespace private var zoom
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 3)
 
     var body: some View {
-        ScrollView {
-            if let person {
-                header(person)
-                LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(person.assetIDs, id: \.self) { cell($0) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                if let person {
+                    header(person)
+                    LazyVGrid(columns: columns, spacing: 2) {
+                        ForEach(person.assetIDs, id: \.self) { cell($0).id($0) }
+                    }
                 }
+            }
+            // 크게 보며 넘긴 사진의 칸을 화면에 둔다. 닫을 때 그 칸으로 줄어든다.
+            .onChange(of: zoomID) { _, id in
+                if viewing != nil, let id { proxy.scrollTo(id, anchor: .center) }
             }
         }
         .navigationTitle(person?.displayName ?? "인물")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbar }
         .safeAreaInset(edge: .bottom) {
-            if selecting, !selected.isEmpty {
+            if let excluded, !selecting {
+                UndoBanner(message: "\(excluded.count)장을 뺐어요") { undoExclude() }
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("person-exclude-undo")
+            } else if selecting, !selected.isEmpty {
                 Button(role: .destructive) { excludeSelected() } label: {
                     Text("이 사람 아님 (\(selected.count)장)").font(.headline).frame(maxWidth: .infinity, minHeight: 28)
                 }
@@ -255,7 +273,11 @@ struct PersonDetailView: View {
             }
         }
         .fullScreenCover(item: Binding(get: { viewing.map(ViewingID.init) }, set: { viewing = $0?.id })) { item in
-            OrganizePhotoViewer(items: person?.assetIDs ?? [], albumNames: [:], selected: .constant([]), currentID: item.id)
+            OrganizePhotoViewer(
+                items: person?.assetIDs ?? [], albumNames: [:], selected: .constant([]), currentID: item.id,
+                onCurrentChange: { zoomID = $0 }
+            )
+            .zoomDestination(id: zoomID, in: zoom)
         }
         .sheet(item: $merging, onDismiss: reload) { MergePeopleSheet(source: $0) }
         .sheet(isPresented: $addingToAlbums) {
@@ -271,6 +293,18 @@ struct PersonDetailView: View {
             Button("확인", role: .cancel) {}
         }
         .task(id: indexer.revision) { reload() }
+        // iOS 26.1 미만의 미니 바가 아래 "이 사람 아님"·실행 취소 배너를 가리지 않게 이 화면에서는 숨긴다.
+        .hidesLegacyMiniBar()
+        .animation(Motion.settle, value: excludedToken)
+        // 실행 취소 배너는 몇 초 뒤 사라진다. 사람이 비었으면 그때 목록으로 돌아간다.
+        .task(id: excludedToken) {
+            guard excluded != nil else { return }
+            AccessibilityNotification.Announcement("\(excluded?.count ?? 0)장을 뺐어요").post()
+            try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
+            excluded = nil
+            reload()
+        }
     }
 
     private struct ViewingID: Identifiable { let id: String }
@@ -295,6 +329,7 @@ struct PersonDetailView: View {
             if selecting {
                 if isOn { selected.remove(id) } else { selected.insert(id) }
             } else {
+                zoomID = id
                 viewing = id
             }
         } label: {
@@ -316,6 +351,7 @@ struct PersonDetailView: View {
         .accessibilityLabel(Text("\(person?.displayName ?? "") 사진"))
         .accessibilityAddTraits(isOn ? .isSelected : [])
         .accessibilityIdentifier("person-photo")
+        .zoomSource(id: Optional(id), in: zoom, cornerRadius: 0)
     }
 
     @ToolbarContentBuilder
@@ -356,14 +392,27 @@ struct PersonDetailView: View {
         person = PeopleQuery.people(in: container, includeHidden: true, minimumPhotos: 0).first { $0.id == personID }
         faces = PeopleQuery.faces(of: personID, in: container)
         // 합쳐져 사라진 사람이면 목록으로 돌아간다. 합치기 시트가 앨범 단계에 있으면 닫힌 뒤에.
-        if person == nil, merging == nil { dismiss() }
+        // 마지막 사진까지 "이 사람 아님"으로 뺐으면 실행 취소 배너가 사라질 때까지 기다린다.
+        if person == nil, merging == nil, excluded == nil { dismiss() }
     }
 
     private func excludeSelected() {
         let ids = Set(faces.filter { selected.contains($0.assetID) }.map(\.id))
         selected = []
         selecting = false
-        Task { await indexer.exclude(faces: ids, from: personID) }
+        let photoCount = Set(faces.filter { ids.contains($0.id) }.map(\.assetID)).count
+        Task {
+            guard let backup = await indexer.excludeUndoably(faces: ids, from: personID) else { return }
+            excluded = (backup, photoCount)
+            excludedToken += 1
+        }
+    }
+
+    private func undoExclude() {
+        guard let backup = excluded?.backup else { return }
+        excluded = nil
+        excludedToken += 1
+        Task { await indexer.restore(backup) }
     }
 
     /// 이 사람의 사진으로 인물 앨범을 만든다. 같은 이름의 인물 앨범이 있으면 빠진 사진만 채운다.

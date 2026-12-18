@@ -214,6 +214,37 @@ struct AlbumStore {
         save()
     }
 
+    /// 사진 보관함에서 지운 사진을 모든 앨범에서 뺀다. 순서를 다시 매기고 사진 수·기간 같은 저장값을 다시 구하며,
+    /// 표지였으면 표지를 비운다(첫 사진으로 돌아감). 어느 앨범에도 남지 않은 사진 기록은 지운다. 바뀐 앨범 수를 돌려준다.
+    @discardableResult
+    func forgetAssets(_ ids: Set<String>) -> Int {
+        let photos = Array(photos(for: Array(ids)).values)
+        guard !photos.isEmpty else { return 0 }
+        var touched: [UUID: Album] = [:]
+        for photo in photos {
+            for link in Array(photo.links) {
+                if let album = link.album {
+                    if album.coverAssetIdentifier == photo.assetIdentifier { album.coverAssetIdentifier = nil }
+                    touched[album.id] = album
+                }
+                unlink(link)
+            }
+        }
+        for album in touched.values {
+            reindex(album)
+            album.refreshStats()
+        }
+        purgeOrphans(photos)
+        save()
+        return touched.count
+    }
+
+    /// 주어진 사진 가운데 잠긴(비밀) 앨범에 든 것. 다른 앨범에도 들어 있어도 포함한다.
+    func lockedAssetIDs(among ids: [String]) -> Set<String> {
+        let found = photos(for: ids).values
+        return Set(found.filter { photo in photo.links.contains { $0.album?.isLocked == true } }.map(\.assetIdentifier))
+    }
+
     func albums(containing photo: Photo) -> [Album] {
         photo.links.compactMap(\.album).sorted { $0.sortIndex < $1.sortIndex }
     }

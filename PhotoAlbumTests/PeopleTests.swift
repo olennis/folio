@@ -226,6 +226,44 @@ final class PeopleTests: XCTestCase {
     }
 
     @MainActor
+    func testExcludeCanBeUndone() async throws {
+        let (store, container) = try makeStore()
+        await add(store, person: 0, count: 5, prefix: "a")
+        await store.recluster(using: AverageLinkageClusterer())
+        let personID = try XCTUnwrap(people(container).first?.id)
+        await store.rename(personID, to: "서윤")
+        let wrong = Set(try XCTUnwrap(people(container).first).faces.prefix(2).map(\.id))
+
+        let saved = await store.exclusionBackup(faceIDs: wrong, from: personID)
+        let backup = try XCTUnwrap(saved)
+        await store.exclude(faceIDs: wrong, from: personID)
+        XCTAssertEqual(people(container).first { $0.id == personID }?.faces.count, 3)
+
+        await store.restore(backup)
+        let restored = try XCTUnwrap(people(container).first { $0.id == personID })
+        XCTAssertEqual(restored.faces.count, 5, "뺀 얼굴이 같은 사람에게 돌아온다")
+        XCTAssertEqual(restored.name, "서윤")
+        XCTAssertTrue(restored.faces.allSatisfy { !$0.excludedPersonIDs.contains(personID) }, "\"이 사람 아님\" 표시도 지운다")
+    }
+
+    @MainActor
+    func testExcludingEveryFaceCanBeUndoneWithSameID() async throws {
+        let (store, container) = try makeStore()
+        await add(store, person: 0, count: 3, prefix: "a")
+        await store.recluster(using: AverageLinkageClusterer())
+        let personID = try XCTUnwrap(people(container).first?.id)
+        let all = Set(try XCTUnwrap(people(container).first).faces.map(\.id))
+
+        let saved = await store.exclusionBackup(faceIDs: all, from: personID)
+        let backup = try XCTUnwrap(saved)
+        await store.exclude(faceIDs: all, from: personID)
+        XCTAssertNil(people(container).first { $0.id == personID }, "얼굴이 모두 빠지면 사람이 지워진다")
+
+        await store.restore(backup)
+        XCTAssertEqual(people(container).first { $0.id == personID }?.faces.count, 3, "같은 ID로 다시 만든다")
+    }
+
+    @MainActor
     func testHideAndRemoveDeletedPhotos() async throws {
         let (store, container) = try makeStore()
         await add(store, person: 0, count: 3, prefix: "a")

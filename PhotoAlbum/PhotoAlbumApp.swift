@@ -60,6 +60,8 @@ struct PhotoAlbumApp: App {
         PeopleBenchmark.runIfRequested()
         #endif
         await PhotoMetadata.refresh(context: container.mainContext)
+        // 앱 밖에서 지운 사진을 앨범에서 뺀다(전체 접근일 때만). 이후 사진 보관함이 바뀔 때마다 다시 본다.
+        MissingPhotoObserver.shared.start(container: container)
         // 인물: 켜 둔 Pro 사용자면 남은 사진을 이어서 본다.
         PeopleIndexer.shared.prepare()
         // 장면 자동 분류를 뺐다(1.0.16). 그 전에 남긴 분석 기록을 지운다.

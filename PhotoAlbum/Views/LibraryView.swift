@@ -259,10 +259,15 @@ struct LibraryView: View {
     private func release(_ value: DragGesture.Value, current: Int, count: Int) {
         let distance = value.translation.height
         let projected = value.predictedEndTranslation.height
-        withAnimation(animation(Motion.flick)) {
-            if count > 1, distance > 90 || projected > 260 {
+        let forward = count > 1 && (distance > 90 || projected > 260)
+        let backward = !forward && count > 1 && (distance < -70 || projected < -220)
+        // 손가락이 가던 속도를 이어받는다. 넘길 때는 한 장 넘김(260pt)까지, 제자리면 0까지 남은 거리로 나눈다.
+        let target: CGFloat = forward ? 260 : (backward ? -260 : 0)
+        let velocity = Motion.relativeVelocity(value.velocity.height, from: distance, to: target)
+        withAnimation(animation(Motion.release(flipped: forward || backward, velocity: velocity))) {
+            if forward {
                 front = (current + 1) % count
-            } else if count > 1, distance < -70 || projected < -220 {
+            } else if backward {
                 front = (current - 1 + count) % count
             }
             drag = 0

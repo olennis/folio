@@ -45,7 +45,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false
         contentInsetAdjustmentBehavior = .never
-        decelerationRate = .fast
+        // 확대한 사진을 둘러볼 때 사진 앱처럼 보통 감속으로 미끄러진다.
+        decelerationRate = .normal
         imageView.contentMode = .scaleAspectFit
         addSubview(imageView)
 

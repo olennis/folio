@@ -436,6 +436,8 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(position.waitForExistence(timeout: 5), "사진을 누르면 크게 보여야 한다")
         XCTAssertTrue(position.label.hasPrefix("2 /"), "누른 사진에서 시작한다: \(position.label)")
         shot("23-organize-viewer")
+        // 지우기 버튼은 있기만 확인한다. 누르면 시뮬레이터 예시 사진이 지워져 다른 테스트가 깨진다.
+        XCTAssertEqual(app.buttons["organize-viewer-delete"].label, "1장 삭제")
 
         // 크게 보면서 고르고 닫으면 정리 탭에 그대로 골라져 있다.
         app.buttons["organize-viewer-select"].tap()
@@ -445,6 +447,10 @@ final class PhotoAlbumUITests: XCTestCase {
         // 고르는 중에는 사진을 누르면 고른다. 동그라미는 언제나 고른다.
         cells.element(boundBy: 2).tap()
         XCTAssertTrue(app.navigationBars["2장 선택됨"].waitForExistence(timeout: 5))
+        let delete = app.buttons["organize-delete"]
+        XCTAssertTrue(delete.exists, "고르면 아래 바에 지우기 버튼이 보인다")
+        XCTAssertEqual(delete.label, "2장 삭제")
+        XCTAssertTrue(app.buttons["2장 앨범에 넣기"].exists, "앨범에 넣기는 그대로 주 동작")
         app.buttons.matching(identifier: "unsorted-select").element(boundBy: 2).tap()
         XCTAssertTrue(app.navigationBars["1장 선택됨"].waitForExistence(timeout: 5))
     }
@@ -590,6 +596,19 @@ final class PhotoAlbumUITests: XCTestCase {
         shot("26-person-detail")
         app.buttons["person-not-this"].tap()
         let fewer = NSPredicate(format: "count == 4")
+        expectation(for: fewer, evaluatedWith: photos)
+        waitForExpectations(timeout: 5)
+
+        // 실행 취소하면 두 장이 돌아온다. 다시 빼고 이어 간다.
+        let undo = app.buttons["실행 취소"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 5), "\"이 사람 아님\" 뒤에 실행 취소 배너가 뜬다")
+        undo.tap()
+        expectation(for: NSPredicate(format: "count == 6"), evaluatedWith: photos)
+        waitForExpectations(timeout: 5)
+        app.buttons["person-select"].tap()
+        photos.element(boundBy: 0).tap()
+        photos.element(boundBy: 1).tap()
+        app.buttons["person-not-this"].tap()
         expectation(for: fewer, evaluatedWith: photos)
         waitForExpectations(timeout: 5)
 

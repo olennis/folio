@@ -18,6 +18,8 @@ struct PersonSnapshot: Sendable, Equatable {
     var samples: [[Float]] = []
     /// "이 사람 아님"이나 "같은 사람 아님"으로 뺀 사람.
     var excluded: Set<UUID> = []
+    /// 이 사람의 모든 얼굴. "새 사진 자동으로 넣기"를 켠 앨범의 사람만 채운다(`autoFills`).
+    var faces: [FaceSnapshot] = []
 }
 
 /// 사진이 겹쳐서 찾은 사람과 인물 앨범의 짝. 저장해 두면 다음부터는 ID로 잇는다.

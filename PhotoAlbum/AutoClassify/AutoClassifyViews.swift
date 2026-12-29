@@ -86,6 +86,9 @@ struct AutoClassifySection: View {
                     }
                     .accessibilityIdentifier("same-person-undo")
                 }
+                ForEach(model.autoFillNotices) { notice in
+                    AutoFillNoticeRow(notice: notice).padding(.horizontal, 20)
+                }
                 if !items.isEmpty { cards(items) }
             }
         }
@@ -160,6 +163,89 @@ struct AutoClassifySection: View {
         .scrollTargetBehavior(.viewAligned)
         .contentMargins(.horizontal, 20, for: .scrollContent)
         .scrollIndicators(.hidden)
+    }
+}
+
+/// "‘하온’에 새 사진 3장을 자동으로 넣었어요". 확인하거나 되돌릴 때까지 남는다. 정리 탭과 앨범 화면에서 쓴다.
+struct AutoFillNoticeRow: View {
+    @Environment(\.modelContext) private var context
+    @Query private var albums: [Album]
+    let notice: AutoFillNotice
+
+    init(notice: AutoFillNotice) {
+        self.notice = notice
+        let id = notice.albumID
+        _albums = Query(filter: #Predicate<Album> { $0.id == id })
+    }
+
+    var body: some View {
+        if let album = albums.first {
+            VStack(alignment: .leading, spacing: 8) {
+                Label(message(album), systemImage: "wand.and.stars")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 20) {
+                    Button("되돌리기") {
+                        withAnimation(Motion.settle) { AutoClassifyModel.shared.undoAutoFill(notice, context: context) }
+                    }
+                    .accessibilityIdentifier("auto-fill-undo")
+                    Button("확인") {
+                        withAnimation(Motion.settle) { AutoClassifyModel.shared.acknowledgeAutoFill(notice) }
+                    }
+                    .accessibilityIdentifier("auto-fill-ok")
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderless)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("auto-fill-notice")
+        }
+    }
+
+    private func message(_ album: Album) -> String {
+        // 잠긴 앨범의 이름은 앨범 밖에서 보여 주지 않는다.
+        let name = album.isLocked ? "비밀 앨범" : "‘\(album.title)’"
+        return "\(name)에 새 사진 \(notice.assetIDs.count.formatted())장을 자동으로 넣었어요"
+    }
+}
+
+/// 앨범 메뉴의 "새 사진 자동으로 넣기".
+struct AutoFillToggle: View {
+    @ObservedObject private var model = AutoClassifyModel.shared
+    let albumID: UUID
+    /// 켰을 때 무엇을 자동으로 넣는지 알려 준다.
+    @Binding var explains: Bool
+
+    var body: some View {
+        let isOn = Binding<Bool>(
+            get: { model.isAutoFillOn(albumID) },
+            set: { on in
+                model.setAutoFill(on, for: albumID)
+                if on { explains = true }
+            }
+        )
+        Toggle("새 사진 자동으로 넣기", systemImage: "wand.and.stars", isOn: isOn)
+            .accessibilityIdentifier("auto-fill-toggle")
+    }
+}
+
+/// 앨범 화면에 붙인다. 사람과 이어진 앨범인지 확인하고, 설정을 켰을 때 안내를 띄운다.
+struct AutoFillSetup: ViewModifier {
+    let albumID: UUID
+    @Binding var hasPerson: Bool
+    @Binding var explains: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .task { hasPerson = PeopleSettings.isEnabled && PeopleIndexer.shared.linkedPerson(toAlbum: albumID) != nil }
+            .alert("새 사진 자동으로 넣기를 켰어요", isPresented: $explains) {
+                Button("확인", role: .cancel) {}
+            } message: {
+                Text("지금부터 찍은 사진 가운데 이 사람이 확실한 것만 넣어요. 애매한 사진은 지금처럼 정리 탭에서 물어보고, 자동으로 넣은 사진은 한 번에 되돌릴 수 있어요.")
+            }
     }
 }
 

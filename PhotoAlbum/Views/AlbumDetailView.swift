@@ -35,6 +35,10 @@ struct AlbumDetailView: View {
     @ObservedObject private var lock = SecretLock.shared
     @State private var paywall: ProPaywall.Reason?
     @State private var notice: String?
+    @ObservedObject private var auto = AutoClassifyModel.shared
+    /// 얼굴로 찾은 사람과 이어진 앨범인지. 이어진 앨범만 새 사진을 자동으로 넣을 수 있다.
+    @State private var hasPerson = false
+    @State private var explainsAutoFill = false
 
     private var store: AlbumStore { AlbumStore(context: context) }
     private var settle: Animation { reduceMotion ? Motion.reduced : Motion.settle }
@@ -63,6 +67,11 @@ struct AlbumDetailView: View {
                 .padding(.bottom, 8)
                 .accessibilityIdentifier("album-summary")
             AccessBanner().padding(.bottom, 8)
+            ForEach(auto.autoFillNotices.filter { $0.albumID == album.id }) { item in
+                AutoFillNoticeRow(notice: item)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 8)
+            }
             if links.isEmpty {
                 ContentUnavailableView {
                     Label("사진이 없어요", systemImage: "photo.on.rectangle")
@@ -100,6 +109,9 @@ struct AlbumDetailView: View {
                         Button("표지 바꾸기…", systemImage: "photo.badge.checkmark") { choosingCover = true }
                             .disabled(links.isEmpty)
                         KindPicker(album: album)
+                        if hasPerson {
+                            AutoFillToggle(albumID: album.id, explains: $explainsAutoFill)
+                        }
                         SecretLockButton(
                             album: album, keepsOpen: true,
                             needPro: { paywall = .secretAlbum }, notice: { notice = $0 }
@@ -128,6 +140,7 @@ struct AlbumDetailView: View {
         } message: {
             Text(notice ?? "")
         }
+        .modifier(AutoFillSetup(albumID: album.id, hasPerson: $hasPerson, explains: $explainsAutoFill))
         .sheet(item: $editingAlbumsOf) { AlbumPickerSheet(photo: $0) }
         .sheet(isPresented: $choosingCover) { CoverPickerSheet(album: album) }
         .alert("이름 변경", isPresented: $showRename) {

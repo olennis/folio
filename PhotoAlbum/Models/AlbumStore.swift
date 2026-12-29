@@ -49,6 +49,14 @@ struct AlbumStore {
         save()
     }
 
+    /// 사진 순서를 바꾼다. 손으로 정한 순서 값은 그대로 두므로 언제든 되돌아갈 수 있다.
+    func setSort(_ album: Album, to sort: AlbumSort) {
+        guard album.sort != sort else { return }
+        album.sort = sort
+        album.refreshStats()
+        save()
+    }
+
     /// 앨범을 잠그거나 푼다. 잠글 수 있는지(Pro, 기기 암호)는 화면에서 먼저 확인한다.
     func setLocked(_ album: Album, _ locked: Bool) {
         album.isLocked = locked
@@ -88,7 +96,7 @@ struct AlbumStore {
 
     // MARK: 앨범 안의 사진
 
-    /// 사진을 앨범 끝에 넣는다. 이미 들어 있는 사진은 건너뛴다.
+    /// 사진을 앨범에 넣는다. 순서 값은 맨 뒤로 받고, 날짜순 앨범에서는 촬영 날짜 자리에 보인다. 이미 들어 있는 사진은 건너뛴다.
     /// `skippingRejected`면 사용자가 이 앨범에서 뺀 사진도 건너뛴다. 사람의 사진을 한꺼번에 넣을 때 쓴다.
     /// 아니면 사용자가 직접 넣은 것이므로 뺐던 기록을 지운다.
     @discardableResult
@@ -144,7 +152,7 @@ struct AlbumStore {
                 albumID: album.id,
                 assetIdentifier: photo.assetIdentifier,
                 takenAt: photo.takenAt,
-                position: album.orderedLinks.firstIndex { $0.id == link.id } ?? link.position,
+                position: album.manualLinks.firstIndex { $0.id == link.id } ?? link.position,
                 wasCover: wasCover,
                 title: photo.title,
                 latitude: photo.latitude,
@@ -170,7 +178,7 @@ struct AlbumStore {
         guard album.id == removed.albumID,
               let link = add([(id: removed.assetIdentifier, takenAt: removed.takenAt)], to: album).first
         else { return nil }
-        var ordered = album.orderedLinks.filter { $0.id != link.id }
+        var ordered = album.manualLinks.filter { $0.id != link.id }
         ordered.insert(link, at: min(max(removed.position, 0), ordered.count))
         for (index, item) in ordered.enumerated() { item.position = index }
         if removed.wasCover { album.coverAssetIdentifier = removed.assetIdentifier }
@@ -238,10 +246,10 @@ struct AlbumStore {
         save()
     }
 
-    /// 앨범 안에서 사진 순서를 `delta`칸 옮긴다.
+    /// 앨범 안에서 사진의 수동 순서를 `delta`칸 옮긴다. 날짜순 앨범은 화면에서 먼저 수동 순서로 바꾸고 부른다.
     func move(_ link: AlbumPhoto, by delta: Int) {
         guard let album = link.album else { return }
-        var ordered = album.orderedLinks
+        var ordered = album.manualLinks
         guard let from = ordered.firstIndex(where: { $0.id == link.id }) else { return }
         let to = min(max(from + delta, 0), ordered.count - 1)
         guard to != from else { return }
@@ -293,9 +301,11 @@ struct AlbumStore {
 
     // MARK: 내부
 
-    /// 저장해 둔 사진 수와 첫 사진이 없는 앨범을 센다. 이 값이 생기기 전에 만든 앨범을 위해 실행할 때 한 번 부른다.
+    /// 저장해 둔 사진 수와 첫 사진이 없거나 예전 방식으로 구한 앨범을 센다. 이전 버전에서 만든 앨범을 위해 실행할 때 한 번 부른다.
     func refreshMissingStats() {
-        let albums = (try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.cachedCount < 0 }))) ?? []
+        let version = Album.currentStatsVersion
+        let stale = FetchDescriptor<Album>(predicate: #Predicate { $0.cachedCount < 0 || $0.statsVersion < version })
+        let albums = (try? context.fetch(stale)) ?? []
         guard !albums.isEmpty else { return }
         for album in albums { album.refreshStats() }
         save()
@@ -315,7 +325,7 @@ struct AlbumStore {
     }
 
     private func reindex(_ album: Album) {
-        for (index, link) in album.orderedLinks.enumerated() { link.position = index }
+        for (index, link) in album.manualLinks.enumerated() { link.position = index }
     }
 
     private func purgeOrphans(_ photos: [Photo]) {

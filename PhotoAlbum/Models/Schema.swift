@@ -10,7 +10,8 @@ import SwiftData
 /// 4. 이전 버전 저장소를 만들어 열어 보는 테스트를 꼭 추가한다.
 ///
 /// 출시 전에 `Photo.cloudIdentifier`(옵셔널)를 V1에 바로 더했다. 그 전 빌드의 저장소가 그대로 열리는 것을
-/// `StoreUpgradeTests`가 고정 자료(`folio-v1-before-cloud-id.store`)로 확인한다. 출시 뒤에는 위 순서를 따른다.
+/// `StoreUpgradeTests`가 고정 자료(`folio-v1-before-cloud-id.store`)로 확인한다. `Album.sortRaw`와 `Album.statsVersion`도
+/// 출시 전이라 기본값을 두고 같은 방법으로 더했다. 출시 뒤에는 위 순서를 따른다.
 enum FolioSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
 

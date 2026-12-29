@@ -230,7 +230,9 @@ struct PersonDetailView: View {
     @State private var notice: String?
     @State private var paywall: ProPaywall.Reason?
     /// 방금 한 "이 사람 아님". 배너가 떠 있는 동안 되돌릴 수 있다.
-    @State private var excluded: (backup: FaceStore.ExclusionBackup, count: Int)?
+    @State private var excluded: Exclusion?
+    /// 뺀 사진이 이 사람의 앨범에도 들어 있을 때 묻는 것.
+    @State private var albumQuestion: AlbumQuestion?
     @State private var excludedToken = 0
     /// 크게 보는 사진. 닫을 때 이 칸으로 줄어든다(앨범 화면과 같은 줌 전환).
     @State private var zoomID: String?
@@ -258,7 +260,7 @@ struct PersonDetailView: View {
         .toolbar { toolbar }
         .safeAreaInset(edge: .bottom) {
             if let excluded, !selecting {
-                UndoBanner(message: "\(excluded.count)장을 뺐어요") { undoExclude() }
+                UndoBanner(message: excluded.message) { undoExclude() }
                     .padding(.bottom, 8)
                     .accessibilityIdentifier("person-exclude-undo")
             } else if selecting, !selected.isEmpty {
@@ -292,22 +294,33 @@ struct PersonDetailView: View {
         .alert(notice ?? "", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
             Button("확인", role: .cancel) {}
         }
+        .modifier(AlbumQuestionAlert(question: $albumQuestion, answer: answer))
         .task(id: indexer.revision) { reload() }
         // iOS 26.1 미만의 미니 바가 아래 "이 사람 아님"·실행 취소 배너를 가리지 않게 이 화면에서는 숨긴다.
         .hidesLegacyMiniBar()
         .animation(Motion.settle, value: excludedToken)
         // 실행 취소 배너는 몇 초 뒤 사라진다. 사람이 비었으면 그때 목록으로 돌아간다.
         .task(id: excludedToken) {
-            guard excluded != nil else { return }
-            AccessibilityNotification.Announcement("\(excluded?.count ?? 0)장을 뺐어요").post()
+            // 앨범에서도 뺄지 묻는 동안에는 세지 않는다. 답하면 그때부터 센다.
+            guard let excluded, albumQuestion == nil else { return }
+            AccessibilityNotification.Announcement(excluded.message).post()
             try? await Task.sleep(for: .seconds(6))
             guard !Task.isCancelled else { return }
-            excluded = nil
+            self.excluded = nil
             reload()
         }
     }
 
     private struct ViewingID: Identifiable { let id: String }
+
+    /// "이 사람 아님"을 되돌리는 데 필요한 것. 앨범에서도 뺐으면 그 사진까지.
+    private struct Exclusion {
+        let backup: FaceStore.ExclusionBackup
+        let count: Int
+        var removed: [RemovedPhoto] = []
+
+        var message: String { removed.isEmpty ? "\(count)장을 뺐어요" : "\(count)장을 빼고, 앨범에서도 \(removed.count)장을 뺐어요" }
+    }
 
     private func header(_ person: PersonSummary) -> some View {
         VStack(spacing: 8) {
@@ -400,33 +413,84 @@ struct PersonDetailView: View {
         let ids = Set(faces.filter { selected.contains($0.assetID) }.map(\.id))
         selected = []
         selecting = false
-        let photoCount = Set(faces.filter { ids.contains($0.id) }.map(\.assetID)).count
+        let photos = Set(faces.filter { ids.contains($0.id) }.map(\.assetID))
+        let (albumID, name) = (person?.albumID, person?.name)
         Task {
             guard let backup = await indexer.excludeUndoably(faces: ids, from: personID) else { return }
-            excluded = (backup, photoCount)
+            excluded = Exclusion(backup: backup, count: photos.count)
+            let store = AlbumStore(context: albums)
+            if let album = store.personAlbum(id: albumID, name: name) {
+                let inside = Set(store.links(to: photos, in: album).compactMap { $0.photo?.assetIdentifier })
+                if !inside.isEmpty {
+                    albumQuestion = AlbumQuestion(albumID: album.id, albumName: album.isLocked ? nil : album.title, assetIDs: inside)
+                }
+            }
             excludedToken += 1
         }
     }
 
-    private func undoExclude() {
-        guard let backup = excluded?.backup else { return }
-        excluded = nil
+    private func answer(_ question: AlbumQuestion, remove: Bool) {
+        albumQuestion = nil
+        if remove {
+            let store = AlbumStore(context: albums)
+            if let album = store.album(question.albumID) {
+                let removed = store.remove(assetIDs: question.assetIDs, from: album)
+                excluded?.removed = removed
+            }
+        }
         excludedToken += 1
-        Task { await indexer.restore(backup) }
     }
 
-    /// 이 사람의 사진으로 인물 앨범을 만든다. 같은 이름의 인물 앨범이 있으면 빠진 사진만 채운다.
+    private func undoExclude() {
+        guard let undone = excluded else { return }
+        excluded = nil
+        excludedToken += 1
+        if let albumID = undone.removed.first?.albumID {
+            let store = AlbumStore(context: albums)
+            if let album = store.album(albumID) { store.restore(undone.removed, to: album) }
+        }
+        Task { await indexer.restore(undone.backup) }
+    }
+
+    /// 이 사람의 사진으로 인물 앨범을 만든다. 같은 이름의 인물 앨범이 있으면 빠진 사진만 채운다(사용자가 뺀 사진은 빼고).
     private func makeAlbum(named name: String) {
         guard let person else { return }
         let store = AlbumStore(context: albums)
         let existing = (try? albums.fetch(FetchDescriptor<Album>()))?.first { $0.kind == .person && $0.title == name }
         let album = existing ?? store.createAlbum(title: name, kind: .person)
         let dates = PhotoLibrary.creationDates(for: person.assetIDs)
-        let added = store.add(person.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album)
+        let added = store.add(person.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album, skippingRejected: true)
         let albumID = album.id, personID = person.id
         Task { await indexer.link(personID, toAlbum: albumID) }
         Task { await PhotoMetadata.refresh(context: albums) }
         notice = existing == nil ? "‘\(name)’ 앨범을 만들었어요" : "‘\(name)’ 앨범에 사진 \(added.count)장을 채웠어요"
+    }
+}
+
+/// "이 사람 아님"으로 뺀 사진 가운데 앨범에 든 것을 앨범에서도 뺄지.
+fileprivate struct AlbumQuestion {
+    let albumID: UUID
+    /// 비밀 앨범이면 이름을 드러내지 않는다.
+    let albumName: String?
+    let assetIDs: Set<String>
+
+    var title: String { albumName.map { "‘\($0)’ 앨범에서도 뺄까요?" } ?? "이 사람의 앨범에서도 뺄까요?" }
+    var message: String { "방금 뺀 사진 가운데 \(assetIDs.count.formatted())장이 앨범에 들어 있어요. 사진 원본은 지워지지 않아요." }
+}
+
+private struct AlbumQuestionAlert: ViewModifier {
+    @Binding var question: AlbumQuestion?
+    /// 앨범에서도 빼면 true.
+    let answer: @MainActor (AlbumQuestion, Bool) -> Void
+
+    func body(content: Content) -> some View {
+        content.alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+                      presenting: question) { asked in
+            Button("앨범에서도 빼기", role: .destructive) { answer(asked, true) }
+            Button("앨범에는 두기", role: .cancel) { answer(asked, false) }
+        } message: { asked in
+            Text(asked.message)
+        }
     }
 }
 

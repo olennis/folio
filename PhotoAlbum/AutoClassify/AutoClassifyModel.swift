@@ -1,3 +1,4 @@
+import Combine
 import Photos
 import SwiftData
 import SwiftUI
@@ -11,6 +12,8 @@ final class AutoClassifyModel: ObservableObject {
     @Published private(set) var isRefreshing = false
     /// 방금 "같은 사람이에요"로 합친 것. 잠깐 실행 취소를 띄운다.
     @Published private(set) var lastMerge: SamePersonMerge?
+    /// 자동으로 넣고 아직 확인받지 않은 사진. 사용자가 자리에 없을 때 넣으므로 시간이 지나도 스스로 사라지지 않는다.
+    @Published private(set) var autoFillNotices: [AutoFillNotice] = []
 
     /// 되돌리는 데 필요한 것: 합치기 전 사람과, 그때 앨범에 새로 넣은 사진.
     struct SamePersonMerge: Identifiable {
@@ -31,9 +34,14 @@ final class AutoClassifyModel: ObservableObject {
     /// 인물 앨범 채우기에서 넘긴 사진(사람 ID → 사진 ID). 사람 단위로 숨기면 새 사진까지 막히므로 사진 단위로 둔다.
     private static let dismissedPersonPhotosKey = "autoClassify.dismissedPersonPhotos"
 
+    private let autoFill: AutoFillSettings
+    private var idleObserver: AnyCancellable?
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         rejections = AlbumRejections(defaults: defaults)
+        autoFill = AutoFillSettings(defaults: defaults)
+        autoFillNotices = autoFill.notices
     }
 
     private var dismissed: Set<String> {
@@ -84,15 +92,18 @@ final class AutoClassifyModel: ObservableObject {
         let dismissedPersonPhotos = dismissedPersonPhotos
         let thresholds = thresholds
         let rejections = rejections
+        let rules = autoFill.rules
         // 인물은 켜 둔 사람만. 얼굴 저장소는 앨범 저장소와 따로 있다.
         let people = PeopleSettings.isEnabled ? PeopleIndexer.shared.container : nil
         refreshTask = Task {
-            let (found, links) = await Self.compute(container: container, people: people, dismissed: dismissed,
-                                                    dismissedPersonPhotos: dismissedPersonPhotos, rejections: rejections,
-                                                    thresholds: thresholds)
+            let (found, links, fills) = await Self.compute(container: container, people: people, dismissed: dismissed,
+                                                           dismissedPersonPhotos: dismissedPersonPhotos, rejections: rejections,
+                                                           thresholds: thresholds, rules: rules)
             guard !Task.isCancelled else { return }
+            let added = applyAutoFills(fills, context: container.mainContext)
+            suggestions = AutoClassifier.removing(added, from: found)
             if !links.isEmpty { await save(links) }
-            suggestions = found
+            guard !Task.isCancelled else { return }
             isRefreshing = false
         }
     }
@@ -154,6 +165,78 @@ final class AutoClassifyModel: ObservableObject {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return nil }
         return ((try? context.fetch(FetchDescriptor<Album>())) ?? []).first { $0.kind == .person && $0.title == name }
+    }
+
+    // MARK: 새 사진 자동으로 넣기
+
+    func isAutoFillOn(_ albumID: UUID) -> Bool { autoFill.isOn(albumID) }
+
+    /// 앨범의 "새 사진 자동으로 넣기"를 켜거나 끈다. 꺼도 이미 넣은 사진은 그대로 둔다.
+    func setAutoFill(_ on: Bool, for albumID: UUID, now: Date = .now) {
+        objectWillChange.send()
+        autoFill.set(on, for: albumID, now: now)
+    }
+
+    /// 앱이 뜰 때 한 번 부른다. 정리 탭을 열지 않아도, 얼굴 분석이 끝날 때마다 켜 둔 앨범을 채운다.
+    func startAutoFill(container: ModelContainer) {
+        guard idleObserver == nil else { return }
+        // 지난번에 백그라운드에서 찾아 둔 사진.
+        if !autoFill.isEmpty { refreshIfStale(container: container, interval: 5) }
+        idleObserver = PeopleIndexer.shared.$progress
+            .map { $0 == nil }
+            .removeDuplicates()
+            .dropFirst()
+            .filter { $0 }
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, !self.autoFill.isEmpty else { return }
+                    self.refresh(container: container)
+                }
+            }
+    }
+
+    /// 확실한 사진을 앨범에 넣고 기록한다. 실제로 넣은 것만 돌려준다.
+    /// 고르는 동안 설정을 껐거나, 앨범을 지웠거나, 사진을 넘겼을 수 있어 넣기 직전에 다시 본다.
+    @discardableResult
+    func applyAutoFills(_ fills: [AutoFill], context: ModelContext) -> [AutoFill] {
+        if !autoFill.isEmpty || !autoFillNotices.isEmpty, let albums = try? context.fetch(FetchDescriptor<Album>()) {
+            autoFill.prune(keeping: Set(albums.map(\.id)))
+        }
+        let store = AlbumStore(context: context, rejections: rejections)
+        let skipped = dismissedPersonPhotos
+        var applied: [AutoFill] = []
+        for fill in fills {
+            guard let rule = autoFill.rules[fill.albumID], let album = store.album(fill.albumID) else { continue }
+            let blocked = rule.added.union(skipped[fill.personID] ?? [])
+            let ids = fill.assetIDs.filter { !blocked.contains($0) }
+            guard !ids.isEmpty else { continue }
+            let dates = PhotoLibrary.creationDates(for: ids)
+            let added = store
+                .add(ids.map { (id: $0, takenAt: dates[$0]) }, to: album, skippingRejected: true)
+                .compactMap { $0.photo?.assetIdentifier }
+            guard !added.isEmpty else { continue }
+            let done = AutoFill(personID: fill.personID, albumID: fill.albumID, assetIDs: added)
+            autoFill.record(done)
+            applied.append(done)
+        }
+        if autoFillNotices != autoFill.notices { autoFillNotices = autoFill.notices }
+        if !applied.isEmpty { Task { await PhotoMetadata.refresh(context: context) } }
+        return applied
+    }
+
+    /// 자동으로 넣은 사진을 앨범에서 뺀다. 앨범에서 뺀 사진으로 기억해(`AlbumRejections`) 다시 넣지도, 묻지도 않는다.
+    func undoAutoFill(_ notice: AutoFillNotice, context: ModelContext) {
+        acknowledgeAutoFill(notice)
+        let store = AlbumStore(context: context, rejections: rejections)
+        guard let album = store.album(notice.albumID) else { return }
+        _ = store.remove(assetIDs: Set(notice.assetIDs), from: album)
+    }
+
+    /// 자동으로 넣은 사진을 그대로 두고 알림만 닫는다.
+    func acknowledgeAutoFill(_ notice: AutoFillNotice) {
+        autoFill.notices = autoFill.notices.filter { $0.id != notice.id }
+        autoFillNotices = autoFill.notices
     }
 
     // MARK: 같은 사람인가요?
@@ -225,12 +308,13 @@ final class AutoClassifyModel: ObservableObject {
         dismissed: Set<String>,
         dismissedPersonPhotos: [UUID: Set<String>],
         rejections: AlbumRejections,
-        thresholds: AutoClassifier.Thresholds
-    ) async -> ([AutoSuggestion], [InferredLink]) {
+        thresholds: AutoClassifier.Thresholds,
+        rules: [UUID: AutoFillRule] = [:]
+    ) async -> (suggestions: [AutoSuggestion], links: [InferredLink], fills: [AutoFill]) {
         await Task.detached(priority: .userInitiated) {
             let snapshot = libraryPhotos()
             let albums = albumSnapshots(ModelContext(container), rejections: rejections)
-            var people = peopleContainer.map { personSnapshots(ModelContext($0)) } ?? []
+            var people = peopleContainer.map { personSnapshots(ModelContext($0), facesFor: Set(rules.keys)) } ?? []
             // 연결 없이 만든 인물 앨범의 사람을 찾아, 이번 제안부터 그 앨범의 사람으로 본다.
             let links = AutoClassifier.inferredLinks(people, albums: albums)
             var skipped = dismissedPersonPhotos
@@ -240,7 +324,8 @@ final class AutoClassifyModel: ObservableObject {
             }
             let found = AutoClassifier.suggestions(photos: snapshot, albums: albums, people: people, dismissed: dismissed,
                                                    dismissedPersonPhotos: skipped, thresholds: thresholds)
-            return (found, links)
+            let fills = AutoClassifier.autoFills(from: found, people: people, albums: albums, photos: snapshot, rules: rules)
+            return (found, links, fills)
         }.value
     }
 
@@ -258,15 +343,18 @@ final class AutoClassifyModel: ObservableObject {
     /// 같은 사람인지 견줄 때 사람마다 쓰는 얼굴 수. 고르게 뽑는다.
     nonisolated private static let sampleLimit = 30
 
-    nonisolated private static func personSnapshots(_ context: ModelContext) -> [PersonSnapshot] {
+    nonisolated private static func personSnapshots(_ context: ModelContext, facesFor albums: Set<UUID>) -> [PersonSnapshot] {
         ((try? context.fetch(FetchDescriptor<Person>())) ?? []).map { person in
             let faces = person.faces
             let step = max(1, faces.count / sampleLimit)
             let samples = stride(from: 0, to: faces.count, by: step).prefix(sampleLimit).map { faces[$0].vector }
+            let wantsFaces = person.albumID.map { albums.contains($0) } ?? false
             return PersonSnapshot(
                 id: person.id, name: person.name, isHidden: person.isHidden, assetIDs: person.assetIDs,
                 albumID: person.albumID, samples: samples,
-                excluded: Set(faces.flatMap(\.excludedPersonIDs))
+                excluded: Set(faces.flatMap(\.excludedPersonIDs)),
+                faces: wantsFaces
+                    ? faces.map { FaceSnapshot(assetID: $0.assetLocalIdentifier, vector: $0.vector, quality: $0.quality) } : []
             )
         }
     }

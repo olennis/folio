@@ -25,12 +25,15 @@ final class AutoClassifyModel: ObservableObject {
     /// 마지막으로 제안을 구한 때. 분석 중에는 너무 자주 구하지 않는다.
     private var refreshedAt: Date?
     private let defaults: UserDefaults
+    /// 앨범에서 뺀 사진과 새 앨범을 만들 때 선택을 푼 사진.
+    private let rejections: AlbumRejections
     private static let dismissedKey = "autoClassify.dismissed"
     /// 인물 앨범 채우기에서 넘긴 사진(사람 ID → 사진 ID). 사람 단위로 숨기면 새 사진까지 막히므로 사진 단위로 둔다.
     private static let dismissedPersonPhotosKey = "autoClassify.dismissedPersonPhotos"
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        rejections = AlbumRejections(defaults: defaults)
     }
 
     private var dismissed: Set<String> {
@@ -80,11 +83,13 @@ final class AutoClassifyModel: ObservableObject {
         let dismissed = dismissed
         let dismissedPersonPhotos = dismissedPersonPhotos
         let thresholds = thresholds
+        let rejections = rejections
         // 인물은 켜 둔 사람만. 얼굴 저장소는 앨범 저장소와 따로 있다.
         let people = PeopleSettings.isEnabled ? PeopleIndexer.shared.container : nil
         refreshTask = Task {
             let (found, links) = await Self.compute(container: container, people: people, dismissed: dismissed,
-                                                    dismissedPersonPhotos: dismissedPersonPhotos, thresholds: thresholds)
+                                                    dismissedPersonPhotos: dismissedPersonPhotos, rejections: rejections,
+                                                    thresholds: thresholds)
             guard !Task.isCancelled else { return }
             if !links.isEmpty { await save(links) }
             suggestions = found
@@ -108,7 +113,7 @@ final class AutoClassifyModel: ObservableObject {
     /// 새 인물 앨범이면 그 이름을 사람 이름으로 삼고 사람과 앨범을 잇는다(끝날 때까지 기다린다).
     @discardableResult
     func apply(_ suggestion: AutoSuggestion, title: String, assetIDs: [String], context: ModelContext) async -> Album? {
-        let store = AlbumStore(context: context)
+        let store = AlbumStore(context: context, rejections: rejections)
         let album: Album
         /// 같은 이름을 적어 이미 있는 사람과 합칠 때 그 사람.
         var sameNameOwner: UUID?
@@ -125,15 +130,17 @@ final class AutoClassifyModel: ObservableObject {
             album = store.createAlbum(title: title, kind: .person)
         }
         let dates = PhotoLibrary.creationDates(for: assetIDs)
-        store.add(assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album)
+        // 있던 앨범에서 뺀 사진은 되살리지 않는다(같은 이름을 적어 그 앨범을 채울 때).
+        store.add(assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album, skippingRejected: true)
+        // 선택을 푼 사진은 이 앨범에서 뺀 것으로 기억한다. 새 앨범도 마찬가지다. 안 그러면 만들자마자 채우기로 다시 묻는다.
+        let present = Set(album.links.compactMap { $0.photo?.assetIdentifier })
+        rejections.remember(Set(suggestion.assetIDs).subtracting(assetIDs).subtracting(present), for: album.id)
         suggestions.removeAll { $0.id == suggestion.id }
         if case .person(let id) = suggestion.source, let owner = sameNameOwner {
             await PeopleIndexer.shared.merge(id, into: owner)
         } else if case .person(let id) = suggestion.source {
             let albumID = album.id
             let isNew = suggestion.targetAlbumID == nil
-            // 고르지 않은 사진은 넘긴 것으로 기억한다.
-            if !isNew { rememberSkipped(Set(suggestion.assetIDs).subtracting(assetIDs), for: id) }
             // 인물 앨범 이름은 그 사람의 이름이 된다. 앨범과 이어 두면 앨범 이름을 바꿔도 새 사진을 채운다.
             if isNew { await PeopleIndexer.shared.rename(id, to: title) }
             await PeopleIndexer.shared.link(id, toAlbum: albumID)
@@ -161,7 +168,8 @@ final class AutoClassifyModel: ObservableObject {
         if let albumID = suggestion.targetAlbumID,
            let album = try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.id == albumID })).first {
             let dates = PhotoLibrary.creationDates(for: suggestion.assetIDs)
-            added = AlbumStore(context: context).add(suggestion.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album)
+            added = AlbumStore(context: context, rejections: rejections)
+                .add(suggestion.assetIDs.map { (id: $0, takenAt: dates[$0]) }, to: album, skippingRejected: true)
                 .compactMap { $0.photo?.assetIdentifier }
             Task { await PhotoMetadata.refresh(context: context) }
         }
@@ -180,8 +188,10 @@ final class AutoClassifyModel: ObservableObject {
         if let albumID = merge.albumID,
            let album = try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.id == albumID })).first {
             let added = Set(merge.addedAssetIDs)
-            let store = AlbumStore(context: context)
-            for link in album.orderedLinks where added.contains(link.photo?.assetIdentifier ?? "") { store.remove(link) }
+            let store = AlbumStore(context: context, rejections: rejections)
+            for link in album.orderedLinks where added.contains(link.photo?.assetIdentifier ?? "") {
+                store.remove(link, remembering: false)
+            }
         }
         refresh(container: context.container)
     }
@@ -209,16 +219,17 @@ final class AutoClassifyModel: ObservableObject {
 
     // MARK: 계산
 
-    nonisolated private static func compute(
+    nonisolated static func compute(
         container: ModelContainer,
         people peopleContainer: ModelContainer?,
         dismissed: Set<String>,
         dismissedPersonPhotos: [UUID: Set<String>],
+        rejections: AlbumRejections,
         thresholds: AutoClassifier.Thresholds
     ) async -> ([AutoSuggestion], [InferredLink]) {
         await Task.detached(priority: .userInitiated) {
             let snapshot = libraryPhotos()
-            let albums = albumSnapshots(ModelContext(container))
+            let albums = albumSnapshots(ModelContext(container), rejections: rejections)
             var people = peopleContainer.map { personSnapshots(ModelContext($0)) } ?? []
             // 연결 없이 만든 인물 앨범의 사람을 찾아, 이번 제안부터 그 앨범의 사람으로 본다.
             let links = AutoClassifier.inferredLinks(people, albums: albums)
@@ -260,15 +271,18 @@ final class AutoClassifyModel: ObservableObject {
         }
     }
 
-    nonisolated private static func albumSnapshots(_ context: ModelContext) -> [AlbumSnapshot] {
+    nonisolated private static func albumSnapshots(_ context: ModelContext, rejections: AlbumRejections) -> [AlbumSnapshot] {
         let albums = (try? context.fetch(FetchDescriptor<Album>())) ?? []
         return albums.map { album in
-            AlbumSnapshot(
+            var snapshot = AlbumSnapshot(
                 id: album.id,
                 title: album.title,
                 kind: album.kind,
                 assetIDs: Set(album.links.compactMap { $0.isDeleted ? nil : $0.photo?.assetIdentifier })
             )
+            // 사진을 읽은 뒤에 읽는다. 그 사이에 뺀 사진이 "앨범에 없고 뺀 기록도 없는" 사진으로 보이지 않게 한다.
+            snapshot.rejectedIDs = rejections.assetIDs(for: snapshot.id)
+            return snapshot
         }
     }
 

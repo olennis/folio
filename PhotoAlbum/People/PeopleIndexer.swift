@@ -137,7 +137,7 @@ final class PeopleIndexer: NSObject, ObservableObject {
     /// 번들 ID를 바꾸면 두 곳이 함께 바뀐다.
     nonisolated static let backgroundTaskID = (Bundle.main.bundleIdentifier ?? "dev.dh.pholio") + ".people-index"
     /// 사진 불러오기와 얼굴 분석. iCloud 원본을 받는 동기 요청이 Swift 동시성 스레드를 오래 잡지 않게 따로 돈다.
-    nonisolated private static let workQueue = DispatchQueue(label: "folio.people-index", qos: .utility)
+    nonisolated private static let workQueue = DispatchQueue(label: "pholio.people-index", qos: .utility)
 
     /// 진행: 본 사진 수와 이번에 볼 전체 수. 쉬고 있으면 nil.
     @Published private(set) var progress: (done: Int, total: Int)?

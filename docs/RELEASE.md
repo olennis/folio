@@ -139,7 +139,7 @@ Xcode에서 결제를 눌러 보려면: Product → Scheme → Edit Scheme → R
 - **개인정보 매니페스트** `PhotoAlbum/PrivacyInfo.xcprivacy`: 추적 없음, 수집 데이터 없음, `UserDefaults` 사용 이유 `CA92.1`.
 - **사진 권한 문구**: 지명을 위해 촬영 좌표를 Apple 지도 서비스에 보낸다는 사실을 적음.
 - **버전 1.0**, `ITSAppUsesNonExemptEncryption = NO`(업로드할 때마다 수출 규정 질문을 받지 않음).
-- **저장소 버전 관리**: `FolioSchemaV1` + `FolioMigrationPlan`(`PhotoAlbum/Models/Schema.swift`, 다음 버전에서 모델을 바꾸는 방법도 거기 적음).
+- **저장소 버전 관리**: `PholioSchemaV1` + `PholioMigrationPlan`(`PhotoAlbum/Models/Schema.swift`, 다음 버전에서 모델을 바꾸는 방법도 거기 적음).
   저장소를 열지 못하면 앱을 끝내지 않고 안내 화면을 보여 준다(데이터는 지우지 않음).
   이전 구조로 저장된 시뮬레이터 데이터 위에 덮어 설치해 앨범이 그대로 열리는 것을 확인했다.
 - **지명 찾기**: iOS 26부터 MapKit `MKReverseGeocodingRequest`, 그 전에는 `CLGeocoder`.

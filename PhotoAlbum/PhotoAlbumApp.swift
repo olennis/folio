@@ -14,8 +14,8 @@ struct PhotoAlbumApp: App {
         }
         #endif
         return try ModelContainer(
-            for: Schema(versionedSchema: FolioSchemaV1.self),
-            migrationPlan: FolioMigrationPlan.self,
+            for: Schema(versionedSchema: PholioSchemaV1.self),
+            migrationPlan: PholioMigrationPlan.self,
             configurations: configuration
         )
     }

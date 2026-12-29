@@ -8,7 +8,7 @@ import XCTest
 final class StoreUpgradeTests: XCTestCase {
     /// `Photo.cloudIdentifier`를 더하기 전 빌드(최소 iOS 18.0으로 올린 빌드)가 예시 앨범으로 만든 저장소. 앨범 4개, 사진 6장, 연결 18개.
     func testStoreFromBeforeCloudIdentifierOpensWithEverythingKept() throws {
-        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "folio-v1-before-cloud-id", withExtension: "store"))
+        let fixture = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "pholio-v1-before-cloud-id", withExtension: "store"))
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -16,8 +16,8 @@ final class StoreUpgradeTests: XCTestCase {
         try FileManager.default.copyItem(at: fixture, to: url)
 
         let container = try ModelContainer(
-            for: Schema(versionedSchema: FolioSchemaV1.self),
-            migrationPlan: FolioMigrationPlan.self,
+            for: Schema(versionedSchema: PholioSchemaV1.self),
+            migrationPlan: PholioMigrationPlan.self,
             configurations: ModelConfiguration(url: url)
         )
         let context = ModelContext(container)

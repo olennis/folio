@@ -2,7 +2,7 @@ import PhotosUI
 import SwiftData
 import SwiftUI
 
-/// 앨범 안: 사진을 가로 캐러셀로 넘겨 본다.
+/// 앨범 안: 사진을 가로 캐러셀로 넘겨 보거나 격자로 한눈에 본다.
 struct AlbumDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -22,6 +22,9 @@ struct AlbumDetailView: View {
     @State private var syncingStrip = 0
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showViewer = false
+    /// 격자로 볼지. 모든 앨범이 함께 쓰고, 앱을 다시 켜도 기억한다.
+    @AppStorage("albumShowsGrid") private var showsGrid = false
+    @State private var asksManualSort = false
     @State private var editingAlbumsOf: Photo?
     @State private var choosingCover = false
     @State private var showRename = false
@@ -81,9 +84,7 @@ struct AlbumDetailView: View {
                     picker { Text("사진 추가") }.buttonStyle(.prominent)
                 }
             } else {
-                carousel(links)
-                caption(current, in: links)
-                filmstrip(links, current: current)
+                photos(links, current: current)
             }
         }
         .overlay(alignment: .bottom) { undoBanner.padding(.bottom, 84) }
@@ -95,10 +96,12 @@ struct AlbumDetailView: View {
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                layoutButton.disabled(links.isEmpty)
                 picker { Image(systemName: "plus") }
                     .accessibilityLabel("사진 추가")
                 Menu {
-                    if let current {
+                    // 격자에서는 지금 사진이 따로 없다. 사진마다 길게 눌러 고른다.
+                    if let current, !showsGrid {
                         Section("이 사진") { photoActions(current, in: links) }
                     }
                     Section("앨범") {
@@ -108,6 +111,7 @@ struct AlbumDetailView: View {
                         }
                         Button("표지 바꾸기…", systemImage: "photo.badge.checkmark") { choosingCover = true }
                             .disabled(links.isEmpty)
+                        SortPicker(album: album)
                         KindPicker(album: album)
                         if hasPerson {
                             AutoFillToggle(albumID: album.id, explains: $explainsAutoFill)
@@ -143,6 +147,9 @@ struct AlbumDetailView: View {
         .modifier(AutoFillSetup(albumID: album.id, hasPerson: $hasPerson, explains: $explainsAutoFill))
         .sheet(item: $editingAlbumsOf) { AlbumPickerSheet(photo: $0) }
         .sheet(isPresented: $choosingCover) { CoverPickerSheet(album: album) }
+        .modifier(ManualSortPrompt(isPresented: $asksManualSort) {
+            withAnimation(settle) { store.setSort(album, to: .manual) }
+        })
         .alert("이름 변경", isPresented: $showRename) {
             TextField("앨범 이름", text: $draftTitle)
             Button("취소", role: .cancel) {}
@@ -192,6 +199,31 @@ struct AlbumDetailView: View {
         if removed != nil, !showViewer {
             UndoBanner(message: "앨범에서 뺐어요", undo: undo)
         }
+    }
+
+    // MARK: 보기 방식
+
+    @ViewBuilder
+    private func photos(_ links: [AlbumPhoto], current: AlbumPhoto?) -> some View {
+        if showsGrid {
+            AlbumGridView(links: links, currentID: currentID, zoom: zoom, open: { open($0) }) { link in
+                photoActions(link, in: links)
+            }
+        } else {
+            carousel(links)
+            caption(current, in: links)
+            filmstrip(links, current: current)
+        }
+    }
+
+    private var layoutButton: some View {
+        Button {
+            showsGrid.toggle()
+        } label: {
+            Image(systemName: showsGrid ? "rectangle.stack" : "square.grid.3x3")
+        }
+        .accessibilityLabel(Text(showsGrid ? "한 장씩 보기" : "그리드로 보기"))
+        .accessibilityIdentifier("album-layout")
     }
 
     // MARK: 캐러셀
@@ -361,14 +393,18 @@ struct AlbumDetailView: View {
             store.setCover(album, to: link.photo)
         }
         .disabled(isCover)
-        Button("앞으로 옮기기", systemImage: "arrow.left") {
-            withAnimation(settle) { store.move(link, by: -1) }
+        if album.sort == .manual {
+            Button("앞으로 옮기기", systemImage: "arrow.left") {
+                withAnimation(settle) { store.move(link, by: -1) }
+            }
+            .disabled(index == 0)
+            Button("뒤로 옮기기", systemImage: "arrow.right") {
+                withAnimation(settle) { store.move(link, by: 1) }
+            }
+            .disabled(index == links.count - 1)
+        } else {
+            Button("순서 옮기기…", systemImage: "arrow.left.arrow.right") { asksManualSort = true }
         }
-        .disabled(index == 0)
-        Button("뒤로 옮기기", systemImage: "arrow.right") {
-            withAnimation(settle) { store.move(link, by: 1) }
-        }
-        .disabled(index == links.count - 1)
         Button("이 앨범에서 빼기", systemImage: "minus.circle", role: .destructive) { remove(link) }
     }
 

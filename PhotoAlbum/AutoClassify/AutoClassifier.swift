@@ -83,6 +83,8 @@ enum AutoClassifier {
         var samePersonDistance: Float = 0.55
         /// 한 번에 묻는 "같은 사람인가요?" 수. 너무 많으면 귀찮다.
         var samePersonLimit = 5
+        /// 두 사람이 이만큼 많은 사진에 함께 나왔으면 다른 사람이므로 묻지 않는다. 한 장은 거울이나 사진 속 사진일 수 있어 봐준다.
+        var togetherPhotos = 2
     }
 
     static func suggestions(
@@ -189,7 +191,10 @@ enum AutoClassifier {
         var found: [(suggestion: AutoSuggestion, distance: Float)] = []
         for person in people where !person.isHidden && !linked.contains(person.id) && !person.samples.isEmpty {
             var best: (target: PersonSnapshot, album: AlbumSnapshot, distance: Float)?
+            let photos = Set(person.assetIDs)
             for target in targets where !person.excluded.contains(target.person.id) && !target.person.excluded.contains(person.id) {
+                // 형제처럼 닮아도 함께 찍힌 사진이 있으면 다른 사람이다.
+                if target.person.assetIDs.lazy.filter(photos.contains).prefix(thresholds.togetherPhotos).count >= thresholds.togetherPhotos { continue }
                 let distance = averageDistance(person.samples, target.person.samples)
                 if distance < thresholds.samePersonDistance, distance < (best?.distance ?? .infinity) {
                     best = (target.person, target.album, distance)

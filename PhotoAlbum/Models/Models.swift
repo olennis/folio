@@ -66,6 +66,30 @@ enum AlbumKind: String, CaseIterable, Identifiable {
     }
 }
 
+/// 앨범 안에서 사진을 늘어놓는 순서. 앨범마다 고른다.
+enum AlbumSort: String, CaseIterable, Identifiable {
+    /// 촬영 날짜가 이른 사진부터. 날짜가 없는 사진은 맨 뒤.
+    case date
+    /// 넣은 순서에서 시작해 손으로 옮긴 순서(`AlbumPhoto.position`).
+    case manual
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .date: "날짜순"
+        case .manual: "수동 순서"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .date: "calendar"
+        case .manual: "hand.draw"
+        }
+    }
+}
+
 @Model
 final class Album {
     var id: UUID
@@ -91,6 +115,13 @@ final class Album {
     var revision: Int = 0
     /// 비밀 앨범. 열 때 Face ID를 묻고, 홈·추천·미니 바에 나오지 않는다(`SecretLock`).
     var isLocked: Bool = false
+    /// 사진 순서(`AlbumSort`). 이 값이 생기기 전에 만든 앨범도 날짜순으로 시작한다.
+    var sortRaw: String = AlbumSort.date.rawValue
+    /// 저장값(`cached…`)을 구한 방식의 버전. 예전 방식으로 구한 앨범은 실행할 때 한 번 다시 센다.
+    var statsVersion: Int = 0
+
+    /// 1: 첫 사진을 앨범의 정렬 방식대로 구한다.
+    static let currentStatsVersion = 1
 
     @Relationship(deleteRule: .cascade, inverse: \AlbumPhoto.album)
     var links: [AlbumPhoto] = []
@@ -102,15 +133,31 @@ final class Album {
         self.createdAt = createdAt
     }
 
-    /// 이 앨범 안에서의 사진 순서대로 정렬한 연결.
-    /// 저장소에 정렬해서 한 번에 물어본다. 연결을 하나씩 따라가면 처음 읽을 때 장마다 따로 불러와 3배쯤 느리다.
+    var sort: AlbumSort {
+        get { AlbumSort(rawValue: sortRaw) ?? .date }
+        set { sortRaw = newValue.rawValue }
+    }
+
+    /// 화면에 보이는 순서대로 정렬한 연결. 날짜순이면 촬영 날짜로, 날짜가 같거나 없으면 수동 순서로 놓는다.
+    /// 날짜순일 때도 `position`은 건드리지 않아, 수동 순서로 바꾸면 전에 정한 순서가 그대로 돌아온다.
     var orderedLinks: [AlbumPhoto] {
+        let manual = manualLinks
+        guard sort == .date else { return manual }
+        // 저장된 속성은 읽을 때마다 비싸므로 한 번씩만 읽어 두고 정렬한다.
+        let keyed = manual.enumerated().map { (date: $1.photo?.takenAt ?? .distantFuture, index: $0, link: $1) }
+        return keyed.sorted { ($0.date, $0.index) < ($1.date, $1.index) }.map(\.link)
+    }
+
+    /// 수동 순서(`position`)대로 정렬한 연결. 순서 값을 다시 매길 때는 늘 이것을 쓴다.
+    /// 저장소에 정렬해서 한 번에 물어본다. 연결을 하나씩 따라가면 처음 읽을 때 장마다 따로 불러와 3배쯤 느리다.
+    var manualLinks: [AlbumPhoto] {
         guard let context = modelContext, !isDeleted else { return scannedOrderedLinks }
         let albumID = id
-        let descriptor = FetchDescriptor<AlbumPhoto>(
+        var descriptor = FetchDescriptor<AlbumPhoto>(
             predicate: #Predicate { $0.album?.id == albumID && $0.photo != nil },
             sortBy: [SortDescriptor(\.position)]
         )
+        descriptor.relationshipKeyPathsForPrefetching = [\.photo]
         return (try? context.fetch(descriptor)) ?? scannedOrderedLinks
     }
 
@@ -139,7 +186,8 @@ final class Album {
     /// 앨범의 사진이 바뀌거나 사진의 날짜·지명이 채워질 때 부른다(`AlbumStore`, `PhotoMetadata`).
     func refreshStats() {
         var count = 0
-        var first: (position: Int, id: String)?
+        let byDate = sort == .date
+        var first: (date: Date, position: Int, id: String)?
         var earliest: Date?
         var latest: Date?
         var places: [String: Int] = [:]
@@ -147,8 +195,12 @@ final class Album {
             guard let photo = link.photo else { continue }
             count += 1
             let position = link.position
-            if first == nil || position < first!.position { first = (position, photo.assetIdentifier) }
-            if let takenAt = photo.takenAt {
+            let taken = photo.takenAt
+            let date = byDate ? taken ?? .distantFuture : .distantPast
+            if first == nil || (date, position) < (first!.date, first!.position) {
+                first = (date, position, photo.assetIdentifier)
+            }
+            if let takenAt = taken {
                 if takenAt < (earliest ?? .distantFuture) { earliest = takenAt }
                 if takenAt > (latest ?? .distantPast) { latest = takenAt }
             }
@@ -159,6 +211,7 @@ final class Album {
         cachedEarliest = earliest
         cachedLatest = latest
         cachedPlace = places.max { ($0.value, $1.key) < ($1.value, $0.key) }?.key
+        statsVersion = Self.currentStatsVersion
         revision += 1
     }
 

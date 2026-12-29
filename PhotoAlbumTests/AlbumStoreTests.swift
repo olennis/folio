@@ -175,6 +175,48 @@ final class AlbumStoreTests: XCTestCase {
         XCTAssertEqual(ids(a), ["p2", "p3", "p1"], "끝을 넘어가지 않는다")
     }
 
+    // MARK: 정렬
+
+    private func day(_ value: Double) -> Date { Date(timeIntervalSince1970: value * 86_400) }
+
+    func testAlbumSortsByDateWithUndatedPhotosLast() {
+        let album = store.createAlbum(title: "A")
+        XCTAssertEqual(album.sort, .date, "새 앨범은 날짜순으로 시작한다")
+        store.add([(id: "none", takenAt: nil), (id: "d3", takenAt: day(3)), (id: "d1", takenAt: day(1))], to: album)
+        XCTAssertEqual(ids(album), ["d1", "d3", "none"])
+        XCTAssertEqual(album.coverIdentifier, "d1", "표지는 보이는 첫 사진을 따른다")
+
+        store.add([(id: "d2", takenAt: day(2)), (id: "d3b", takenAt: day(3))], to: album)
+        XCTAssertEqual(ids(album), ["d1", "d2", "d3", "d3b", "none"], "새 사진은 날짜 자리에 끼우고, 같은 날짜는 넣은 순서")
+    }
+
+    func testSwitchingSortKeepsManualOrder() throws {
+        let album = store.createAlbum(title: "A")
+        store.setSort(album, to: .manual)
+        store.add([(id: "d3", takenAt: day(3)), (id: "d1", takenAt: day(1)), (id: "d2", takenAt: day(2))], to: album)
+        XCTAssertEqual(ids(album), ["d3", "d1", "d2"])
+        store.move(try XCTUnwrap(album.orderedLinks.last), by: -2)
+        XCTAssertEqual(ids(album), ["d2", "d3", "d1"])
+
+        let revision = album.revision
+        store.setSort(album, to: .date)
+        XCTAssertGreaterThan(album.revision, revision, "화면이 목록을 다시 구해야 한다")
+        XCTAssertEqual(ids(album), ["d1", "d2", "d3"])
+        XCTAssertEqual(album.coverIdentifier, "d1")
+
+        // 날짜순일 때 빼고 되돌리고 더해도 손으로 정한 순서는 남는다.
+        let removed = try XCTUnwrap(store.remove(try XCTUnwrap(album.orderedLinks.last)))
+        XCTAssertEqual(ids(album), ["d1", "d2"])
+        XCTAssertNotNil(store.restore(removed, to: album))
+        XCTAssertEqual(ids(album), ["d1", "d2", "d3"])
+        store.add([(id: "d0", takenAt: day(0))], to: album)
+        XCTAssertEqual(ids(album), ["d0", "d1", "d2", "d3"])
+
+        store.setSort(album, to: .manual)
+        XCTAssertEqual(ids(album), ["d2", "d3", "d1", "d0"], "새 사진은 수동 순서의 맨 뒤")
+        XCTAssertEqual(album.coverIdentifier, "d2")
+    }
+
     func testCoverFallsBackWhenCoverPhotoIsRemoved() throws {
         let album = store.createAlbum(title: "A")
         store.add(ids: ["p1", "p2"], to: album)

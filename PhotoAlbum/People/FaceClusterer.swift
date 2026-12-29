@@ -4,7 +4,8 @@ protocol FaceClustering: Sendable {
     /// 얼굴을 사람별로 묶는다. 돌려주는 값은 얼굴마다의 묶음 번호.
     /// - anchors: 사용자가 확정한 얼굴 → 고정 번호. 이 얼굴들은 번호가 바뀌지 않는다.
     /// - forbidden: 얼굴 → 가질 수 없는 번호("이 사람 아님").
-    func cluster(_ embeddings: [[Float]], anchors: [Int: Int], forbidden: [Int: Set<Int>]) -> [Int]
+    /// - photos: 얼굴마다 나온 사진의 번호. 같은 사진 속 두 얼굴은 다른 사람으로 본다. 비워 두면 이 규칙을 쓰지 않는다.
+    func cluster(_ embeddings: [[Float]], anchors: [Int: Int], forbidden: [Int: Set<Int>], photos: [Int]) -> [Int]
 }
 
 /// 평균 연결(average linkage)로 얼굴을 묶는다. 앱이 쓰는 방식.
@@ -20,22 +21,39 @@ struct AverageLinkageClusterer: FaceClustering {
     /// 같은 사람이 둘로 나뉘는 것은 합치기로 쉽게 고치지만, 두 사람이 섞이면 고치기 어렵다.
     var threshold: Float = 0.45
     var linkageLimit = 2500
+    /// 같은 사진 속 두 얼굴이라도 거리가 이보다 가까우면 거울·사진 속 사진·콜라주처럼 한 사람이 두 번 나온 것으로 보고
+    /// "다른 사람" 규칙에서 뺀다(그 뒤는 평소처럼 평균 거리로 정한다). LFW 248장을 좌우로 뒤집은 얼굴과 원본의 거리는
+    /// 중앙값 0.19, 95% 0.25이고, 서로 다른 사람은 가장 가까운 짝도 0.49다.
+    var samePhotoDuplicateDistance: Float = 0.25
 
-    func cluster(_ embeddings: [[Float]], anchors: [Int: Int] = [:], forbidden: [Int: Set<Int>] = [:]) -> [Int] {
+    /// 같은 사진에 나온 서로 다른 사람인지. 거울에 비친 얼굴처럼 거의 같은 얼굴은 아니다.
+    private func areDifferentPeople(distance: Float, samePhoto: Bool) -> Bool {
+        samePhoto && distance >= samePhotoDuplicateDistance
+    }
+
+    func cluster(_ embeddings: [[Float]], anchors: [Int: Int] = [:], forbidden: [Int: Set<Int>] = [:],
+                 photos: [Int] = []) -> [Int] {
         let total = embeddings.count
         guard total > 0 else { return [] }
+        precondition(photos.isEmpty || photos.count == total, "사진 번호는 얼굴마다 하나씩")
+        func samePhoto(_ i: Int, _ j: Int) -> Bool { !photos.isEmpty && photos[i] == photos[j] }
         // 확정한 얼굴은 꼭 거리 표에 넣는다.
         let order = anchors.keys.sorted() + (0..<total).filter { anchors[$0] == nil }
         let core = Array(order.prefix(linkageLimit))
         let n = core.count
 
-        // 얼굴 쌍 거리 표(n×n).
+        // 얼굴 쌍 거리 표(n×n)와, 합치면 안 되는 짝(같은 사진에 나온 다른 사람).
         var d = [Float](repeating: 0, count: n * n)
+        var blocked = [Bool](repeating: false, count: n * n)
         for a in 0..<n {
             for b in (a + 1)..<max(n, a + 1) {
                 let v = FaceVector.distance(embeddings[core[a]], embeddings[core[b]])
                 d[a * n + b] = v
                 d[b * n + a] = v
+                if areDifferentPeople(distance: v, samePhoto: samePhoto(core[a], core[b])) {
+                    blocked[a * n + b] = true
+                    blocked[b * n + a] = true
+                }
             }
         }
         var size = [Int](repeating: 1, count: n)
@@ -51,6 +69,11 @@ struct AverageLinkageClusterer: FaceClustering {
                 let v = (na * d[a * n + k] + nb * d[b * n + k]) / (na + nb)
                 d[a * n + k] = v
                 d[k * n + a] = v
+                // 한 얼굴이라도 다른 사람인 것이 확실하면 묶음 전체가 다른 사람이다.
+                if blocked[b * n + k] {
+                    blocked[a * n + k] = true
+                    blocked[k * n + a] = true
+                }
             }
             size[a] += size[b]
             members[a] += members[b]
@@ -60,20 +83,22 @@ struct AverageLinkageClusterer: FaceClustering {
             active[b] = false
         }
         func canMerge(_ a: Int, _ b: Int) -> Bool {
+            if blocked[a * n + b] { return false }
             if let x = anchor[a], let y = anchor[b], x != y { return false }
             if let x = anchor[a], banned[b].contains(x) { return false }
             if let y = anchor[b], banned[a].contains(y) { return false }
             return true
         }
 
-        // 같은 사람으로 확정한 얼굴은 거리와 상관없이 먼저 합친다.
+        // 같은 사람으로 확정한 얼굴은 거리나 같은 사진 규칙과 상관없이 먼저 합친다(사용자의 확인이 이긴다).
         var anchorRoot: [Int: Int] = [:]
         for i in 0..<n {
             guard let label = anchor[i] else { continue }
             if let root = anchorRoot[label] { merge(root, i) } else { anchorRoot[label] = i }
         }
 
-        // 가까운 이웃 사슬(nearest-neighbor chain). 평균 연결은 합칠수록 거리가 줄지 않아 이 방식이 정확하다.
+        // 가까운 이웃 사슬(nearest-neighbor chain). 평균 연결은 합칠수록 거리가 줄지 않고, 합칠 수 없는 짝도 늘기만 해서
+        // 이 방식이 정확하다.
         var finished = [Bool](repeating: false, count: n)
         var chain: [Int] = []
         var remaining = (0..<n).filter { active[$0] }.count
@@ -114,20 +139,33 @@ struct AverageLinkageClusterer: FaceClustering {
             groups.append((label, members[root].map { core[$0] }))
         }
 
-        // 거리 표에 못 넣은 얼굴은 묶음과의 평균 거리로 붙인다.
-        var leftover: [Int] = []
-        for i in order.dropFirst(n) {
+        // 거리 표에 못 넣은 얼굴은 묶음과의 평균 거리로 붙인다. 같은 사진의 두 얼굴이 한 묶음을 두고 겨루면 가까운 쪽이 갖는다.
+        let rest = Array(order.dropFirst(n))
+        var candidates: [(face: Int, group: Int, distance: Float)] = []
+        for i in rest {
             let ban = forbidden[i] ?? []
-            var best: (label: Int, distance: Float)?
-            for group in groups where !ban.contains(group.label) {
+            for (g, group) in groups.enumerated() where !ban.contains(group.label) {
                 let v = Self.averageDistance(embeddings[i], group.faces.lazy.map { embeddings[$0] })
-                if v < threshold, v < (best?.distance ?? .infinity) { best = (group.label, v) }
+                if v < threshold { candidates.append((i, g, v)) }
             }
-            if let best { labels[i] = best.label } else { leftover.append(i) }
         }
+        var facesInPhoto: [Int: [Int]] = [:]
+        if !photos.isEmpty { for i in core { facesInPhoto[photos[i], default: []].append(i) } }
+        for c in candidates.sorted(by: { ($0.distance, $0.face, $0.group) < ($1.distance, $1.face, $1.group) }) where labels[c.face] < 0 {
+            let label = groups[c.group].label
+            if !photos.isEmpty {
+                let clash = (facesInPhoto[photos[c.face]] ?? []).contains {
+                    labels[$0] == label && areDifferentPeople(distance: FaceVector.distance(embeddings[$0], embeddings[c.face]), samePhoto: true)
+                }
+                if clash { continue }
+                facesInPhoto[photos[c.face], default: []].append(c.face)
+            }
+            labels[c.face] = label
+        }
+        let leftover = rest.filter { labels[$0] < 0 }
         // 어디에도 안 붙은 얼굴끼리 다시 묶는다(거리 표에 못 든 사람).
         if !leftover.isEmpty {
-            let sub = cluster(leftover.map { embeddings[$0] })
+            let sub = cluster(leftover.map { embeddings[$0] }, photos: photos.isEmpty ? [] : leftover.map { photos[$0] })
             for (k, i) in leftover.enumerated() { labels[i] = offset + leftover[sub[k]] }
         }
         return labels
@@ -140,15 +178,25 @@ struct AverageLinkageClusterer: FaceClustering {
         return count == 0 ? .infinity : sum / Float(count)
     }
 
-    /// 새 얼굴을 기존 사람의 얼굴들과 비교해, 평균 거리가 threshold 안에서 가장 가까운 사람을 고른다.
-    /// 중심(평균 얼굴)과 비교하지 않는 것은, 여러 얼굴의 중심은 누구와도 가까워져 다른 사람까지 끌어오기 때문이다.
-    func nearest<ID>(_ embedding: [Float], among people: [(id: ID, members: [[Float]])], excluding: (ID) -> Bool = { _ in false }) -> ID? {
-        var best: (id: ID, distance: Float)?
-        for person in people where !excluding(person.id) {
-            let distance = Self.averageDistance(embedding, person.members)
-            if distance < threshold, distance < (best?.distance ?? .infinity) { best = (person.id, distance) }
+    /// 사진 한 장에서 찾은 얼굴들을 기존 사람에게 붙인다. 돌려주는 값은 얼굴마다의 사람(없으면 nil).
+    /// 평균 거리가 threshold 안에서 가장 가까운 사람을 고른다. 중심(평균 얼굴)과 비교하지 않는 것은, 여러 얼굴의 중심은
+    /// 누구와도 가까워져 다른 사람까지 끌어오기 때문이다. 같은 사진 속 두 얼굴은 한 사람에게 붙지 않는다. 겨루면 가까운 얼굴이 갖고, 다른 얼굴은 다음으로 가까운 사람을 찾는다.
+    func assign<ID: Equatable>(_ faces: [[Float]], among people: [(id: ID, members: [[Float]])]) -> [ID?] {
+        var candidates: [(face: Int, person: Int, distance: Float)] = []
+        for (f, face) in faces.enumerated() {
+            for (p, person) in people.enumerated() {
+                let distance = Self.averageDistance(face, person.members)
+                if distance < threshold { candidates.append((f, p, distance)) }
+            }
         }
-        return best?.id
+        var result = [Int?](repeating: nil, count: faces.count)
+        for c in candidates.sorted(by: { ($0.distance, $0.face, $0.person) < ($1.distance, $1.face, $1.person) }) where result[c.face] == nil {
+            let clash = faces.indices.contains {
+                result[$0] == c.person && areDifferentPeople(distance: FaceVector.distance(faces[$0], faces[c.face]), samePhoto: true)
+            }
+            if !clash { result[c.face] = c.person }
+        }
+        return result.map { $0.map { people[$0].id } }
     }
 }
 
@@ -164,7 +212,9 @@ struct ChineseWhispersClusterer: FaceClustering {
     var iterations = 100
     var seed: UInt64 = 0x5EED
 
-    func cluster(_ embeddings: [[Float]], anchors: [Int: Int] = [:], forbidden: [Int: Set<Int>] = [:]) -> [Int] {
+    /// `photos`는 쓰지 않는다. dlib 원본에 없는 규칙이라 비교 기준으로 그대로 둔다.
+    func cluster(_ embeddings: [[Float]], anchors: [Int: Int] = [:], forbidden: [Int: Set<Int>] = [:],
+                 photos: [Int] = []) -> [Int] {
         let n = embeddings.count
         guard n > 0 else { return [] }
         let neighbors = Self.neighbors(embeddings, threshold: threshold)

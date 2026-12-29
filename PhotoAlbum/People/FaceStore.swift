@@ -223,12 +223,13 @@ actor FaceStore {
         var seen = FetchDescriptor<IndexedAsset>(predicate: #Predicate { $0.assetLocalIdentifier == assetID })
         seen.fetchLimit = 1
         if ((try? modelContext.fetchCount(seen)) ?? 0) > 0 { return 0 }
-        let people = personSamples()
+        // 한 사진의 얼굴을 한꺼번에 넘겨, 두 얼굴이 같은 사람에게 붙지 않게 한다.
+        let matches = clusterer.assign(faces.map(\.embedding), among: personSamples())
         var assigned = 0
-        for item in faces {
+        for (item, match) in zip(faces, matches) {
             let face = Face(assetLocalIdentifier: assetID, box: item.box, embedding: item.embedding, quality: item.quality)
             modelContext.insert(face)
-            if let id = clusterer.nearest(item.embedding, among: people), let person = person(id) {
+            if let match, let person = person(match) {
                 face.person = person
                 assigned += 1
             }
@@ -313,7 +314,15 @@ actor FaceStore {
             if !banned.isEmpty { forbidden[index] = banned }
         }
 
-        let labels = clusterer.cluster(faces.map(\.vector), anchors: anchors, forbidden: forbidden)
+        // 같은 사진 속 두 얼굴은 다른 사람이다. 사진마다 번호를 매겨 넘긴다.
+        var photoNumbers: [String: Int] = [:]
+        let photos = faces.map { face -> Int in
+            if let known = photoNumbers[face.assetLocalIdentifier] { return known }
+            let number = photoNumbers.count
+            photoNumbers[face.assetLocalIdentifier] = number
+            return number
+        }
+        let labels = clusterer.cluster(faces.map(\.vector), anchors: anchors, forbidden: forbidden, photos: photos)
         var groups: [Int: [Face]] = [:]
         for (face, label) in zip(faces, labels) { groups[label, default: []].append(face) }
 

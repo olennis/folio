@@ -212,6 +212,20 @@ struct AutoFillNoticeRow: View {
     }
 }
 
+/// 앨범 화면 위쪽에 놓는, 이 앨범의 자동 넣기 알림.
+struct AutoFillNotices: View {
+    @ObservedObject private var model = AutoClassifyModel.shared
+    let albumID: UUID
+
+    var body: some View {
+        ForEach(model.autoFillNotices.filter { $0.albumID == albumID }) { notice in
+            AutoFillNoticeRow(notice: notice)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+        }
+    }
+}
+
 /// 앨범 메뉴의 "새 사진 자동으로 넣기".
 struct AutoFillToggle: View {
     @ObservedObject private var model = AutoClassifyModel.shared

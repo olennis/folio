@@ -96,7 +96,7 @@ final class IndexedAsset {
 }
 
 /// 얼굴 저장소 구조의 버전. 다음 버전에서 `Face`·`Person`을 바꿀 때는 지금 모델을 여기 얼려 두고 V2를 더한다
-/// (`FolioSchemaV1`과 같은 방법).
+/// (`PholioSchemaV1`과 같은 방법).
 enum PeopleSchemaV1: VersionedSchema {
     static let versionIdentifier = Schema.Version(1, 0, 0)
 

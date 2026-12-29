@@ -36,6 +36,8 @@ struct AlbumSnapshot: Sendable, Equatable {
     let title: String
     let kind: AlbumKind
     let assetIDs: Set<String>
+    /// 사용자가 이 앨범에서 뺀 사진. 이 앨범에 다시 제안하지 않는다.
+    var rejectedIDs: Set<String> = []
 }
 
 /// 자동 분류 제안 하나: 한 사람의 사진으로 인물 앨범을 만들거나 채우자는 것, 또는 같은 사람인지 묻는 것.
@@ -79,6 +81,8 @@ enum AutoClassifier {
         var samePersonDistance: Float = 0.55
         /// 한 번에 묻는 "같은 사람인가요?" 수. 너무 많으면 귀찮다.
         var samePersonLimit = 5
+        /// 두 사람이 이만큼 많은 사진에 함께 나왔으면 다른 사람이므로 묻지 않는다. 한 장은 거울이나 사진 속 사진일 수 있어 봐준다.
+        var togetherPhotos = 2
     }
 
     static func suggestions(
@@ -140,7 +144,8 @@ enum AutoClassifier {
     }
 
     /// 같은 사람이 나온 사진을 인물 앨범으로. 이어진 인물 앨범이 있으면 빠진 사진을 채운다.
-    /// 채우기에서 넘긴 사진(`dismissedPhotos`)은 다시 묻지 않지만, 그 뒤에 새로 찾은 사진은 다시 묻는다.
+    /// 사용자가 앨범에서 뺀 사진(`AlbumSnapshot.rejectedIDs`)은 그 앨범에 다시 묻지 않는다.
+    /// 채우기에서 넘긴 사진(`dismissedPhotos`)도 다시 묻지 않지만, 그 뒤에 새로 찾은 사진은 다시 묻는다.
     /// 숨긴 사람은 제안하지 않는다. 사진 순서는 찍은 순서.
     static func people(
         _ people: [PersonSnapshot],
@@ -152,7 +157,7 @@ enum AutoClassifier {
         let taken = Dictionary(photos.map { ($0.id, $0.takenAt ?? .distantPast) }, uniquingKeysWith: { a, _ in a })
         return people.filter { !$0.isHidden }.compactMap { person in
             let target = album(of: person, in: albums)
-            let skipped = target == nil ? [] : dismissedPhotos[person.id] ?? []
+            let skipped = target.map { (dismissedPhotos[person.id] ?? []).union($0.rejectedIDs) } ?? []
             let missing = person.assetIDs
                 .filter { !(target?.assetIDs.contains($0) ?? false) && !skipped.contains($0) }
                 .sorted { (taken[$0] ?? .distantPast) < (taken[$1] ?? .distantPast) }
@@ -173,6 +178,7 @@ enum AutoClassifier {
 
     /// 인물 앨범과 이어지지 않은 사람 가운데, 이어진 사람과 얼굴이 가까운 사람을 "같은 사람인가요?"로 묻는다.
     /// 사람마다 가장 가까운 한 명만, 가까운 순으로 `samePersonLimit`개까지. 숨긴 사람과 이미 아니라고 한 짝은 뺀다.
+    /// 넣을 사진에서 그 앨범에서 뺀 사진은 빠진다. 모두 뺀 사진이면 묻지 않는다.
     static func samePerson(_ people: [PersonSnapshot], albums: [AlbumSnapshot], thresholds: Thresholds) -> [AutoSuggestion] {
         let targets = people.compactMap { person -> (person: PersonSnapshot, album: AlbumSnapshot)? in
             guard !person.samples.isEmpty, let album = album(of: person, in: albums) else { return nil }
@@ -183,18 +189,23 @@ enum AutoClassifier {
         var found: [(suggestion: AutoSuggestion, distance: Float)] = []
         for person in people where !person.isHidden && !linked.contains(person.id) && !person.samples.isEmpty {
             var best: (target: PersonSnapshot, album: AlbumSnapshot, distance: Float)?
+            let photos = Set(person.assetIDs)
             for target in targets where !person.excluded.contains(target.person.id) && !target.person.excluded.contains(person.id) {
+                // 형제처럼 닮아도 함께 찍힌 사진이 있으면 다른 사람이다.
+                if target.person.assetIDs.lazy.filter(photos.contains).prefix(thresholds.togetherPhotos).count >= thresholds.togetherPhotos { continue }
                 let distance = averageDistance(person.samples, target.person.samples)
                 if distance < thresholds.samePersonDistance, distance < (best?.distance ?? .infinity) {
                     best = (target.person, target.album, distance)
                 }
             }
             guard let best else { continue }
+            let assetIDs = person.assetIDs.filter { !best.album.rejectedIDs.contains($0) }
+            guard !assetIDs.isEmpty else { continue }
             found.append((AutoSuggestion(
                 id: "same-\(person.id.uuidString)-\(best.target.id.uuidString)",
                 source: .samePerson(source: person.id, target: best.target.id),
                 title: best.album.title,
-                assetIDs: person.assetIDs,
+                assetIDs: assetIDs,
                 targetAlbumID: best.album.id
             ), best.distance))
         }

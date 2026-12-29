@@ -65,6 +65,73 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(metrics.recall, 1)
     }
 
+    // MARK: 같은 사진 속 두 얼굴은 다른 사람
+
+    /// `testThresholdIsConfigurable`처럼 거리를 정확히 아는 얼굴. 0번 축에서 `offset`만큼 떨어진 사람에 작은 흔들림을 더한다.
+    private func lookalike(offset: Float, jitter: Int) -> [Float] {
+        var v = [Float](repeating: 0, count: 128)
+        v[0] = 1
+        v[1] = offset
+        v[10 + jitter] = 0.05
+        return v
+    }
+
+    func testFacesInOnePhotoAreNeverTheSamePerson() {
+        // 거리 0.4인 닮은 두 아이. 거리만 보면 한 사람이다.
+        let faces = (0..<6).map { lookalike(offset: 0, jitter: $0) } + (0..<6).map { lookalike(offset: 0.4, jitter: 6 + $0) }
+        XCTAssertEqual(Set(AverageLinkageClusterer().cluster(faces)).count, 1)
+        // 0번과 6번이 한 사진에 함께 나왔다. 한 장이면 나머지 얼굴까지 모두 나뉜다.
+        var photos = Array(0..<12)
+        photos[6] = 0
+        let labels = AverageLinkageClusterer().cluster(faces, photos: photos)
+        XCTAssertEqual(Set(labels[0..<6]).count, 1)
+        XCTAssertEqual(Set(labels[6..<12]).count, 1)
+        XCTAssertNotEqual(labels[0], labels[6])
+    }
+
+    /// 거울·사진 속 사진·콜라주: 한 사진에 거의 같은 얼굴이 두 번 나오면 규칙을 쓰지 않는다.
+    func testMirroredFaceInOnePhotoDoesNotSplitThePerson() {
+        let faces = (0..<4).map { lookalike(offset: 0, jitter: $0) } + (0..<4).map { lookalike(offset: 0.15, jitter: 4 + $0) }
+        var photos = Array(0..<8)
+        photos[4] = 0
+        XCTAssertEqual(Set(AverageLinkageClusterer().cluster(faces, photos: photos)).count, 1)
+        XCTAssertGreaterThan(Set(AverageLinkageClusterer(samePhotoDuplicateDistance: 0).cluster(faces, photos: photos)).count, 1)
+    }
+
+    /// 사용자가 한 사람으로 확정한 얼굴은 같은 사진에 있어도 나누지 않는다. 확정하지 않은 얼굴은 규칙을 따른다.
+    func testConfirmedFacesOverrideSamePhotoRule() {
+        let faces = [lookalike(offset: 0, jitter: 0), lookalike(offset: 0.4, jitter: 1), lookalike(offset: 0, jitter: 2)]
+        XCTAssertEqual(AverageLinkageClusterer().cluster(faces, anchors: [0: 0, 1: 0], photos: [0, 0, 1]), [0, 0, 0])
+        let labels = AverageLinkageClusterer().cluster(faces, anchors: [0: 0], photos: [0, 0, 1])
+        XCTAssertEqual(labels[0], 0)
+        XCTAssertNotEqual(labels[1], 0)
+        XCTAssertEqual(labels[2], 0)
+    }
+
+    /// 거리 표에 못 든 얼굴도 규칙을 지킨다. 겨루면 가까운 얼굴이 갖는다.
+    func testSamePhotoRuleHoldsBeyondLinkageLimit() {
+        let faces = (0..<4).map { lookalike(offset: 0, jitter: $0) }
+            + [lookalike(offset: 0.38, jitter: 4), lookalike(offset: 0.05, jitter: 5), lookalike(offset: 0.38, jitter: 6)]
+        // 4·5번은 한 사진, 6번은 거리 표에 든 0번과 한 사진.
+        let labels = AverageLinkageClusterer(linkageLimit: 4).cluster(faces, photos: [0, 1, 2, 3, 4, 4, 0])
+        XCTAssertEqual(Set(labels[0..<4]).count, 1)
+        XCTAssertEqual(labels[5], labels[0])
+        XCTAssertNotEqual(labels[4], labels[0])
+        XCTAssertNotEqual(labels[6], labels[0])
+        XCTAssertEqual(labels[4], labels[6], "남은 얼굴끼리는 다시 묶인다")
+    }
+
+    func testAssignGivesEachPersonAtMostOneFacePerPhoto() {
+        let people = [(id: "a", members: (0..<3).map { lookalike(offset: 0, jitter: $0) })]
+        let clusterer = AverageLinkageClusterer()
+        XCTAssertEqual(clusterer.assign([lookalike(offset: 0.38, jitter: 5), lookalike(offset: 0.05, jitter: 6)], among: people), [nil, "a"])
+        // 거울 속 같은 얼굴은 둘 다 붙는다.
+        XCTAssertEqual(clusterer.assign([lookalike(offset: 0, jitter: 5), lookalike(offset: 0.1, jitter: 6)], among: people), ["a", "a"])
+        // 다음으로 가까운 사람이 있으면 그 사람에게 간다.
+        let two = people + [(id: "b", members: [lookalike(offset: 0.6, jitter: 9)])]
+        XCTAssertEqual(clusterer.assign([lookalike(offset: 0.28, jitter: 5), lookalike(offset: 0, jitter: 6)], among: two), ["b", "a"])
+    }
+
     func testThresholdIsConfigurable() {
         let a = Self.embedding(person: 0, jitter: 0)
         var b = a
@@ -192,6 +259,29 @@ final class PeopleTests: XCTestCase {
         XCTAssertEqual(found.map(\.faces.count).sorted(), [5, 5])
         let unassigned = await store.unassignedCount()
         XCTAssertEqual(unassigned, 1)
+    }
+
+    /// 닮은 두 아이가 한 사진에 나오면, 바로 붙일 때도 다시 묶을 때도 한 사람이 되지 않는다. 합치면 그 뜻을 따른다.
+    @MainActor
+    func testSiblingsInOnePhotoStayTwoPeopleUntilMerged() async throws {
+        let (store, container) = try makeStore()
+        let box = CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.2)
+        for j in 0..<5 {
+            await store.add(assetID: "both-\(j)", faces: [(box, lookalike(offset: 0, jitter: j), 0.5), (box, lookalike(offset: 0.4, jitter: 10 + j), 0.5)],
+                            clusterer: AverageLinkageClusterer())
+        }
+        await store.recluster(using: AverageLinkageClusterer())
+        XCTAssertEqual(people(container).map(\.faces.count), [5, 5])
+        await store.add(assetID: "new", faces: [(box, lookalike(offset: 0, jitter: 20), 0.5), (box, lookalike(offset: 0.4, jitter: 21), 0.5)],
+                        clusterer: AverageLinkageClusterer())
+        await store.save()
+        let found = people(container)
+        XCTAssertEqual(found.map(\.faces.count), [6, 6])
+        XCTAssertTrue(found.allSatisfy { $0.assetIDs.count == 6 }, "사진마다 한 얼굴씩")
+
+        await store.merge(found[1].id, into: found[0].id)
+        await store.recluster(using: AverageLinkageClusterer())
+        XCTAssertEqual(people(container).map(\.faces.count), [12], "사용자가 합친 사람은 다시 나누지 않는다")
     }
 
     @MainActor
@@ -340,6 +430,90 @@ final class PeopleTests: XCTestCase {
         let named = try XCTUnwrap(people(faces).first { $0.id == person.id })
         XCTAssertEqual(named.name, "하온")
         XCTAssertEqual(named.albumID, album.id)
+    }
+
+    // MARK: 앨범에서 뺀 사진
+
+    /// 새 앨범을 만들 때 선택을 푼 사진과 앨범에서 뺀 사진은, 다시 묶은 뒤에도 그 앨범에 제안하지 않는다. 새로 찾은 사진은 제안한다.
+    @MainActor
+    func testUncheckedAndRemovedPhotosAreNotSuggestedAgainAfterRecluster() async throws {
+        let (first, faces) = try makeStore()
+        await add(first, person: 0, count: 5, prefix: "a")
+        await first.recluster(using: AverageLinkageClusterer())
+        PeopleIndexer.shared.configure(container: faces, source: FakeSource(ids: []),
+                                       pipeline: FacePipeline(detector: FakeDetector(), aligner: FakeAligner(), embedder: FakeEmbedder()))
+        let person = try XCTUnwrap(people(faces).first)
+        let albums = try ModelContainer(for: Album.self, Photo.self, AlbumPhoto.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        keepAlive.append(albums)
+        var thresholds = AutoClassifier.Thresholds()
+        thresholds.personMinimum = 1
+        let snapshot = PersonSnapshot(id: person.id, name: nil, isHidden: false, assetIDs: person.assetIDs)
+        let ask = try XCTUnwrap(AutoClassifier.people([snapshot], photos: [], albums: [], thresholds: thresholds).first)
+
+        let defaults = UserDefaults(suiteName: "rejected-\(UUID())")!
+        let rejections = AlbumRejections(defaults: defaults)
+        let applied = await AutoClassifyModel(defaults: defaults)
+            .apply(ask, title: "하온", assetIDs: ask.assetIDs.filter { $0 != "a-4" }, context: albums.mainContext)
+        let album = try XCTUnwrap(applied)
+        XCTAssertEqual(album.links.count, 4)
+        let albumStore = AlbumStore(context: albums.mainContext, rejections: rejections)
+        XCTAssertEqual(albumStore.remove(assetIDs: ["a-0"], from: album).count, 1)
+        XCTAssertEqual(rejections.assetIDs(for: album.id), ["a-0", "a-4"])
+
+        // 연결은 인덱서의 저장소가 저장했으므로 새 문맥에서 다시 묶는다.
+        let store = FaceStore(modelContainer: faces)
+        await store.recluster(using: AverageLinkageClusterer())
+        XCTAssertEqual(people(faces).first?.faces.count, 5, "얼굴은 여전히 그 사람의 것이다")
+        let (again, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+                                                         rejections: rejections, thresholds: thresholds)
+        XCTAssertTrue(again.isEmpty, "뺀 사진과 선택을 푼 사진을 다시 묻지 않는다")
+
+        await add(store, person: 0, count: 1, prefix: "new")
+        await store.recluster(using: AverageLinkageClusterer())
+        let (fill, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+                                                        rejections: rejections, thresholds: thresholds)
+        XCTAssertEqual(fill.map(\.assetIDs), [["new-0"]], "새로 찾은 사진만 묻는다")
+        XCTAssertEqual(fill.first?.targetAlbumID, album.id)
+    }
+
+    /// "이 사람 아님"으로 뺀 사진을 앨범에서도 빼면 다시 묶은 뒤에도 돌아오지 않고, 실행 취소하면 얼굴과 앨범이 모두 돌아온다.
+    @MainActor
+    func testExcludedPhotosLeaveAlbumStayOutAfterReclusterAndCanBeUndone() async throws {
+        let (store, faces) = try makeStore()
+        await add(store, person: 0, count: 5, prefix: "a")
+        await store.recluster(using: AverageLinkageClusterer())
+        let person = try XCTUnwrap(people(faces).first)
+        let albums = try ModelContainer(for: Album.self, Photo.self, AlbumPhoto.self,
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        keepAlive.append(albums)
+        let rejections = AlbumRejections(defaults: UserDefaults(suiteName: "excluded-\(UUID())")!)
+        let albumStore = AlbumStore(context: albums.mainContext, rejections: rejections)
+        let album = albumStore.createAlbum(title: "하온", kind: .person)
+        let order = (0..<5).map { "a-\($0)" }
+        albumStore.add(ids: order, to: album)
+        await store.link(person.id, toAlbum: album.id)
+
+        let wrong: Set<String> = ["a-0", "a-1"]
+        let wrongFaces = Set(person.faces.filter { wrong.contains($0.assetLocalIdentifier) }.map(\.id))
+        let saved = await store.exclusionBackup(faceIDs: wrongFaces, from: person.id)
+        let backup = try XCTUnwrap(saved)
+        await store.exclude(faceIDs: wrongFaces, from: person.id)
+        XCTAssertEqual(albumStore.links(to: wrong, in: album).count, 2, "앨범에 남아 있으니 물어야 한다")
+        let removed = albumStore.remove(assetIDs: wrong, from: album)
+
+        await store.recluster(using: AverageLinkageClusterer())
+        XCTAssertEqual(people(faces).first { $0.id == person.id }?.faces.count, 3)
+        XCTAssertEqual(album.orderedLinks.compactMap { $0.photo?.assetIdentifier }, ["a-2", "a-3", "a-4"])
+        let (found, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+                                                         rejections: rejections, thresholds: .init())
+        XCTAssertTrue(found.isEmpty)
+
+        albumStore.restore(removed, to: album)
+        await store.restore(backup)
+        XCTAssertEqual(album.orderedLinks.compactMap { $0.photo?.assetIdentifier }, order)
+        XCTAssertEqual(people(faces).first { $0.id == person.id }?.faces.count, 5)
+        XCTAssertTrue(rejections.assetIDs(for: album.id).isEmpty)
     }
 
     /// 무료는 인물 앨범과 한 사람만 잇는다. 이미 이어진 사람은 다른 앨범으로 옮겨 이을 수 있다.
@@ -758,7 +932,29 @@ final class PersonSuggestionTests: XCTestCase {
         XCTAssertEqual(fill.first?.assetIDs, ["p3"], "넘긴 뒤 새로 찾은 사진만 묻는다")
     }
 
+    func testPhotosRemovedFromAlbumAreNotSuggestedForThatAlbumOnly() {
+        var album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        album.rejectedIDs = ["p1"]
+        let person = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2"], albumID: album.id)
+        XCTAssertEqual(AutoClassifier.people([person], photos: photos(3), albums: [album], thresholds: .init()).first?.assetIDs, ["p2"])
+
+        let other = AlbumSnapshot(id: UUID(), title: "서윤 둘", kind: .person, assetIDs: ["p0"])
+        let moved = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2"], albumID: other.id)
+        XCTAssertEqual(Set(AutoClassifier.people([moved], photos: photos(3), albums: [album, other], thresholds: .init()).first?.assetIDs ?? []),
+                       ["p1", "p2"], "다른 앨범에는 제안한다")
+    }
+
     // MARK: 같은 사람인가요?
+
+    func testSamePersonLeavesOutPhotosRemovedFromThatAlbum() {
+        var album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        album.rejectedIDs = ["p1"]
+        let target = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0"], albumID: album.id, samples: samples(0))
+        let split = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p1", "p2"], samples: samples(0))
+        XCTAssertEqual(AutoClassifier.samePerson([target, split], albums: [album], thresholds: .init()).map(\.assetIDs), [["p2"]])
+        album.rejectedIDs = ["p1", "p2"]
+        XCTAssertTrue(AutoClassifier.samePerson([target, split], albums: [album], thresholds: .init()).isEmpty)
+    }
 
     private func samples(_ person: Int, count: Int = 4) -> [[Float]] {
         (0..<count).map { PeopleTests.embedding(person: person, jitter: $0) }
@@ -797,6 +993,16 @@ final class PersonSuggestionTests: XCTestCase {
         XCTAssertEqual(found.first?.source, .samePerson(source: twin.id, target: linked.id))
         XCTAssertEqual(found.first?.targetAlbumID, album.id)
         XCTAssertEqual(found.first?.assetIDs, ["p5", "p6"])
+    }
+
+    /// 여러 사진에 함께 나온 두 사람은 닮아도 묻지 않는다. 한 장은 거울일 수 있어 묻는다.
+    func testSamePersonSkipsPeopleSeenTogether() {
+        let album = AlbumSnapshot(id: UUID(), title: "서윤", kind: .person, assetIDs: ["p0"])
+        let linked = PersonSnapshot(id: UUID(), name: "서윤", isHidden: false, assetIDs: ["p0", "p1", "p2"], albumID: album.id, samples: samples(0))
+        let sibling = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p1", "p2", "p3"], samples: samples(0))
+        let mirrored = PersonSnapshot(id: UUID(), name: nil, isHidden: false, assetIDs: ["p2", "p4"], samples: samples(0))
+        let found = AutoClassifier.samePerson([linked, sibling, mirrored], albums: [album], thresholds: .init())
+        XCTAssertEqual(found.map(\.source), [.samePerson(source: mirrored.id, target: linked.id)])
     }
 
     func testSamePersonSkipsRejectedHiddenAndPeopleWithoutAlbums() {

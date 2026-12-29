@@ -125,6 +125,32 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["album-position"].label, before)
     }
 
+    func testAlbumSwitchesToGridAndOpensPhoto() {
+        openFrontAlbum()
+        let layout = app.buttons["album-layout"]
+        XCTAssertTrue(layout.waitForExistence(timeout: 5))
+        // 보기 방식은 앱이 기억한다. 앞선 실행이 남긴 값이 있으면 캐러셀에서 시작하게 맞춘다.
+        if !app.staticTexts["album-position"].waitForExistence(timeout: 3) { layout.tap() }
+        layout.tap()
+        let cell = app.buttons["grid-photo-2"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 5), "그리드에 사진이 보여야 한다")
+        XCTAssertFalse(app.staticTexts["album-position"].exists)
+        shot("31-album-grid")
+
+        cell.tap()
+        let position = app.staticTexts["viewer-position"]
+        XCTAssertTrue(position.waitForExistence(timeout: 5))
+        XCTAssertTrue(position.label.hasPrefix("2 /"), "누른 사진에서 시작한다: \(position.label)")
+        app.buttons["닫기"].tap()
+
+        // 캐러셀로 돌려 다른 테스트에 남기지 않는다. 보던 사진 자리에서 이어진다.
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        layout.tap()
+        let caption = app.staticTexts["album-position"]
+        XCTAssertTrue(caption.waitForExistence(timeout: 5))
+        XCTAssertTrue(caption.label.hasPrefix("2 /"), caption.label)
+    }
+
     func testTabBarSwitchesBetweenLibraryOrganizeAndSearch() {
         let tabs = app.tabBars.firstMatch
         XCTAssertTrue(tabs.buttons["보관함"].exists)
@@ -563,6 +589,12 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(enable.waitForNonExistence(timeout: 5), "동의하면 켜진다")
     }
 
+    /// 뺀 사진이 예시 인물 앨범에도 들어 있으면 앨범에서도 뺄지 묻는다. 예시 앨범과 이어졌는지에 따라 안 뜰 수도 있다.
+    private func answerAlbumQuestion(_ answer: String) {
+        let button = app.alerts.buttons[answer]
+        if button.waitForExistence(timeout: 2) { button.tap() }
+    }
+
     func testPeopleCanBeNamedCorrectedAndMerged() {
         relaunch(["-forcePro", "YES", "-peopleDemo", "YES", "-people.enabled", "YES"])
         openOrganize()
@@ -595,6 +627,7 @@ final class PhotoAlbumUITests: XCTestCase {
         photos.element(boundBy: 1).tap()
         shot("26-person-detail")
         app.buttons["person-not-this"].tap()
+        answerAlbumQuestion("앨범에서도 빼기")
         let fewer = NSPredicate(format: "count == 4")
         expectation(for: fewer, evaluatedWith: photos)
         waitForExpectations(timeout: 5)
@@ -609,6 +642,7 @@ final class PhotoAlbumUITests: XCTestCase {
         photos.element(boundBy: 0).tap()
         photos.element(boundBy: 1).tap()
         app.buttons["person-not-this"].tap()
+        answerAlbumQuestion("앨범에는 두기")
         expectation(for: fewer, evaluatedWith: photos)
         waitForExpectations(timeout: 5)
 

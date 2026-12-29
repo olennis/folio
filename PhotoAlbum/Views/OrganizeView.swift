@@ -738,7 +738,8 @@ struct AddToAlbumsForm: View {
         AlbumChoiceList(
             selected: $selected,
             signatures: signatures,
-            footer: "사진 \(assetIDs.count)장 · 한 사진을 여러 앨범에 넣을 수 있어요. 이미 들어 있는 사진은 건너뛰어요."
+            footer: "사진 \(assetIDs.count)장 · 한 사진을 여러 앨범에 넣을 수 있어요. "
+                + (linkPerson == nil ? "이미 들어 있는 사진은 건너뛰어요." : "이미 들어 있거나 앨범에서 뺀 사진은 건너뛰어요.")
         )
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
@@ -762,7 +763,8 @@ struct AddToAlbumsForm: View {
         let assets = assetIDs.map { (id: $0, takenAt: dates[$0]) }
         let targets = albums.filter { selected.contains($0.id) }
         for album in targets {
-            store.add(assets, to: album)
+            // 사람의 사진을 통째로 넣을 때는 사용자가 그 앨범에서 뺀 사진을 되살리지 않는다.
+            store.add(assets, to: album, skippingRejected: linkPerson != nil)
         }
         if let person = linkPerson, let album = Self.linkTarget(targets) {
             let albumID = album.id

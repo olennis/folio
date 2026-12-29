@@ -20,6 +20,8 @@ struct RemovedPhoto: Equatable {
 @MainActor
 struct AlbumStore {
     let context: ModelContext
+    /// 앨범에서 뺀 사진의 기록. 자동 제안이 다시 묻지 않게 한다.
+    var rejections = AlbumRejections()
 
     static let untitled = "제목 없는 앨범"
 
@@ -78,6 +80,7 @@ struct AlbumStore {
     func delete(_ album: Album) {
         let photos = album.links.compactMap(\.photo)
         for link in album.links { unlink(link) }
+        rejections.forgetAlbum(album.id)
         context.delete(album)
         purgeOrphans(photos)
         save()
@@ -86,8 +89,17 @@ struct AlbumStore {
     // MARK: 앨범 안의 사진
 
     /// 사진을 앨범 끝에 넣는다. 이미 들어 있는 사진은 건너뛴다.
+    /// `skippingRejected`면 사용자가 이 앨범에서 뺀 사진도 건너뛴다. 사람의 사진을 한꺼번에 넣을 때 쓴다.
+    /// 아니면 사용자가 직접 넣은 것이므로 뺐던 기록을 지운다.
     @discardableResult
-    func add(_ assets: [(id: String, takenAt: Date?)], to album: Album) -> [AlbumPhoto] {
+    func add(_ assets: [(id: String, takenAt: Date?)], to album: Album, skippingRejected: Bool = false) -> [AlbumPhoto] {
+        var assets = assets
+        if skippingRejected {
+            let rejected = rejections.assetIDs(for: album.id)
+            assets.removeAll { rejected.contains($0.id) }
+        } else {
+            rejections.forget(assets.map(\.id), for: album.id)
+        }
         var present = Set(album.links.compactMap { $0.photo?.assetIdentifier })
         var position = (album.links.map(\.position).max() ?? -1) + 1
         var added: [AlbumPhoto] = []
@@ -120,8 +132,9 @@ struct AlbumStore {
 
     /// 사진을 이 앨범에서만 뺀다. 어느 앨범에도 남지 않게 되면 사진 참조도 지운다.
     /// 돌려받은 값을 `restore`에 넘기면 같은 자리로 되돌릴 수 있다.
+    /// 뺀 사진은 기억해 이 앨범에 다시 제안하지 않는다. 사용자가 뺀 것이 아니면(합치기 되돌리기) `remembering`을 끈다.
     @discardableResult
-    func remove(_ link: AlbumPhoto) -> RemovedPhoto? {
+    func remove(_ link: AlbumPhoto, remembering: Bool = true) -> RemovedPhoto? {
         let album = link.album
         let photo = link.photo
         var removed: RemovedPhoto?
@@ -139,6 +152,7 @@ struct AlbumStore {
                 placeName: photo.placeName
             )
             if wasCover { album.coverAssetIdentifier = nil }
+            if remembering { rejections.remember([photo.assetIdentifier], for: album.id) }
         }
         unlink(link)
         if let album {
@@ -172,13 +186,40 @@ struct AlbumStore {
         return link
     }
 
-    /// 사진이 속한 앨범을 주어진 목록과 같게 맞춘다.
+    /// 여러 사진을 이 앨범에서만 뺀다. 돌려받은 값을 `restore(_:to:)`에 넘기면 모두 같은 자리로 돌아간다.
+    func remove(assetIDs: Set<String>, from album: Album) -> [RemovedPhoto] {
+        links(to: assetIDs, in: album).compactMap { remove($0) }
+    }
+
+    /// 한꺼번에 뺀 사진을 되돌린다. 자리는 뺄 때마다 당겨졌으므로 뺀 순서의 거꾸로 넣는다.
+    func restore(_ removed: [RemovedPhoto], to album: Album) {
+        for item in removed.reversed() { restore(item, to: album) }
+    }
+
+    /// 주어진 사진 가운데 이 앨범에 든 것.
+    func links(to assetIDs: Set<String>, in album: Album) -> [AlbumPhoto] {
+        album.orderedLinks.filter { assetIDs.contains($0.photo?.assetIdentifier ?? "") }
+    }
+
+    func album(_ id: UUID) -> Album? {
+        try? context.fetch(FetchDescriptor<Album>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    /// 사람의 인물 앨범. 이어 둔 앨범이 먼저, 없으면 이름이 같은 인물 앨범(`AutoClassifier.album(of:in:)`과 같은 규칙).
+    func personAlbum(id: UUID?, name: String?) -> Album? {
+        if let id, let linked = album(id) { return linked }
+        guard let name else { return nil }
+        return ((try? context.fetch(FetchDescriptor<Album>())) ?? []).first { $0.kind == .person && $0.title == name }
+    }
+
+    /// 사진이 속한 앨범을 주어진 목록과 같게 맞춘다. 뺀 앨범에는 다시 제안하지 않는다.
     func setAlbums(_ albums: [Album], for photo: Photo) {
         let wanted = Set(albums.map(\.id))
         for link in photo.links {
             guard let album = link.album else { continue }
             if !wanted.contains(album.id) {
                 if album.coverAssetIdentifier == photo.assetIdentifier { album.coverAssetIdentifier = nil }
+                rejections.remember([photo.assetIdentifier], for: album.id)
                 unlink(link)
                 reindex(album)
                 album.refreshStats()
@@ -186,6 +227,7 @@ struct AlbumStore {
         }
         let current = Set(photo.links.compactMap { $0.album?.id })
         for album in albums where !current.contains(album.id) {
+            rejections.forget([photo.assetIdentifier], for: album.id)
             let link = AlbumPhoto(position: (album.links.map(\.position).max() ?? -1) + 1)
             context.insert(link)
             link.album = album

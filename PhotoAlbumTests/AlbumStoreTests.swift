@@ -205,4 +205,76 @@ final class AlbumStoreTests: XCTestCase {
         XCTAssertNil(store.restore(removed, to: album), "이미 들어 있으면 다시 넣지 않는다")
         XCTAssertEqual(count(AlbumPhoto.self), 3)
     }
+
+    // MARK: 앨범에서 뺀 사진 기억
+
+    /// 다른 테스트나 앱의 기록과 섞이지 않는 저장소.
+    private func isolatedStore() -> AlbumStore {
+        AlbumStore(context: context, rejections: AlbumRejections(defaults: UserDefaults(suiteName: "rejections-\(UUID())")!))
+    }
+
+    func testRemovedPhotoIsRememberedOnlyForThatAlbumUntilPutBack() throws {
+        let store = isolatedStore()
+        let a = store.createAlbum(title: "A")
+        let b = store.createAlbum(title: "B")
+        store.add(ids: ["p1", "p2"], to: a)
+        store.add(ids: ["p1"], to: b)
+
+        let removed = try XCTUnwrap(store.remove(try XCTUnwrap(a.orderedLinks.first)))
+        XCTAssertEqual(store.rejections.assetIDs(for: a.id), ["p1"])
+        XCTAssertTrue(store.rejections.assetIDs(for: b.id).isEmpty, "다른 앨범에는 영향이 없다")
+
+        store.restore(removed, to: a)
+        XCTAssertTrue(store.rejections.assetIDs(for: a.id).isEmpty, "실행 취소하면 잊는다")
+
+        store.remove(try XCTUnwrap(a.orderedLinks.first))
+        XCTAssertTrue(store.add([(id: "p1", takenAt: nil)], to: a, skippingRejected: true).isEmpty, "한꺼번에 넣을 때는 건너뛴다")
+        XCTAssertEqual(store.add(ids: ["p1"], to: a).count, 1, "직접 고르면 들어간다")
+        XCTAssertTrue(store.rejections.assetIDs(for: a.id).isEmpty, "직접 다시 넣으면 잊는다")
+
+        store.remove(try XCTUnwrap(a.orderedLinks.first), remembering: false)
+        XCTAssertTrue(store.rejections.assetIDs(for: a.id).isEmpty, "사용자가 뺀 것이 아니면 남기지 않는다")
+    }
+
+    func testAlbumPickerAndDeleteKeepRejectionsInStep() throws {
+        let store = isolatedStore()
+        let a = store.createAlbum(title: "A")
+        let b = store.createAlbum(title: "B")
+        store.add(ids: ["p1", "p2"], to: a)
+        let photo = try XCTUnwrap(a.orderedLinks.first?.photo)
+
+        store.setAlbums([b], for: photo)
+        XCTAssertEqual(store.rejections.assetIDs(for: a.id), ["p1"], "앨범 선택에서 푼 것도 뺀 것이다")
+        store.setAlbums([a, b], for: photo)
+        XCTAssertTrue(store.rejections.assetIDs(for: a.id).isEmpty)
+
+        store.remove(try XCTUnwrap(a.orderedLinks.first))
+        let id = a.id
+        store.delete(a)
+        XCTAssertTrue(store.rejections.assetIDs(for: id).isEmpty, "앨범을 지우면 기록도 지운다")
+    }
+
+    func testRemovingSeveralPhotosCanBeUndoneToSamePlaces() {
+        let store = isolatedStore()
+        let album = store.createAlbum(title: "A")
+        store.add(ids: ["p1", "p2", "p3", "p4", "p5"], to: album)
+        let removed = store.remove(assetIDs: ["p1", "p2", "p4", "elsewhere"], from: album)
+        XCTAssertEqual(removed.count, 3)
+        XCTAssertEqual(ids(album), ["p3", "p5"])
+
+        store.restore(removed, to: album)
+        XCTAssertEqual(ids(album), ["p1", "p2", "p3", "p4", "p5"])
+        XCTAssertTrue(store.rejections.assetIDs(for: album.id).isEmpty)
+    }
+
+    func testPersonAlbumPrefersLinkThenSameNamedPersonAlbum() {
+        let store = isolatedStore()
+        let linked = store.createAlbum(title: "우리 딸", kind: .person)
+        let named = store.createAlbum(title: "서윤", kind: .person)
+        store.createAlbum(title: "하온", kind: .custom)
+        XCTAssertEqual(store.personAlbum(id: linked.id, name: "서윤")?.id, linked.id)
+        XCTAssertEqual(store.personAlbum(id: UUID(), name: "서윤")?.id, named.id, "이어 둔 앨범이 지워졌으면 이름으로 찾는다")
+        XCTAssertNil(store.personAlbum(id: nil, name: "하온"), "인물 앨범만 본다")
+        XCTAssertNil(store.personAlbum(id: nil, name: nil))
+    }
 }

@@ -563,6 +563,12 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(enable.waitForNonExistence(timeout: 5), "동의하면 켜진다")
     }
 
+    /// 뺀 사진이 예시 인물 앨범에도 들어 있으면 앨범에서도 뺄지 묻는다. 예시 앨범과 이어졌는지에 따라 안 뜰 수도 있다.
+    private func answerAlbumQuestion(_ answer: String) {
+        let button = app.alerts.buttons[answer]
+        if button.waitForExistence(timeout: 2) { button.tap() }
+    }
+
     func testPeopleCanBeNamedCorrectedAndMerged() {
         relaunch(["-forcePro", "YES", "-peopleDemo", "YES", "-people.enabled", "YES"])
         openOrganize()
@@ -595,6 +601,7 @@ final class PhotoAlbumUITests: XCTestCase {
         photos.element(boundBy: 1).tap()
         shot("26-person-detail")
         app.buttons["person-not-this"].tap()
+        answerAlbumQuestion("앨범에서도 빼기")
         let fewer = NSPredicate(format: "count == 4")
         expectation(for: fewer, evaluatedWith: photos)
         waitForExpectations(timeout: 5)
@@ -609,6 +616,7 @@ final class PhotoAlbumUITests: XCTestCase {
         photos.element(boundBy: 0).tap()
         photos.element(boundBy: 1).tap()
         app.buttons["person-not-this"].tap()
+        answerAlbumQuestion("앨범에는 두기")
         expectation(for: fewer, evaluatedWith: photos)
         waitForExpectations(timeout: 5)
 

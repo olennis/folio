@@ -119,7 +119,7 @@ final class AutoFillModelTests: XCTestCase {
     }
 
     private var context: ModelContext { container.mainContext }
-    private var store: AlbumStore { AlbumStore(context: context) }
+    private var store: AlbumStore { AlbumStore(context: context, rejections: AlbumRejections(defaults: defaults)) }
 
     private func ids(_ album: Album) -> [String] { album.orderedLinks.compactMap { $0.photo?.assetIdentifier } }
 
@@ -176,6 +176,19 @@ final class AutoFillModelTests: XCTestCase {
 
         XCTAssertTrue(model.applyAutoFills([fill], context: context).isEmpty)
         XCTAssertEqual(ids(album), ["b"], "확인한 사진은 남고, 뺀 사진은 돌아오지 않는다")
+    }
+
+    /// 직접 넣었다가 뺀 사진도 자동으로 되살리지 않는다. 제안을 구한 뒤에 뺐어도 마찬가지다.
+    func testPhotoTheUserAddedThenRemovedIsNotAdded() {
+        let model = AutoClassifyModel(defaults: defaults)
+        let album = store.createAlbum(title: "하온", kind: .person)
+        model.setAutoFill(true, for: album.id)
+        store.add(ids: ["mine"], to: album)
+        store.remove(album.orderedLinks[0])
+
+        XCTAssertTrue(model.applyAutoFills([AutoFill(personID: UUID(), albumID: album.id, assetIDs: ["mine"])], context: context).isEmpty)
+        XCTAssertTrue(ids(album).isEmpty)
+        XCTAssertTrue(model.autoFillNotices.isEmpty)
     }
 
     func testNothingIsAddedWhenTurnedOffOrAlbumIsDeleted() {

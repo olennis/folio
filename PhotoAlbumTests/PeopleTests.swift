@@ -465,13 +465,13 @@ final class PeopleTests: XCTestCase {
         let store = FaceStore(modelContainer: faces)
         await store.recluster(using: AverageLinkageClusterer())
         XCTAssertEqual(people(faces).first?.faces.count, 5, "얼굴은 여전히 그 사람의 것이다")
-        let (again, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+        let (again, _, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
                                                          rejections: rejections, thresholds: thresholds)
         XCTAssertTrue(again.isEmpty, "뺀 사진과 선택을 푼 사진을 다시 묻지 않는다")
 
         await add(store, person: 0, count: 1, prefix: "new")
         await store.recluster(using: AverageLinkageClusterer())
-        let (fill, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+        let (fill, _, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
                                                         rejections: rejections, thresholds: thresholds)
         XCTAssertEqual(fill.map(\.assetIDs), [["new-0"]], "새로 찾은 사진만 묻는다")
         XCTAssertEqual(fill.first?.targetAlbumID, album.id)
@@ -505,7 +505,7 @@ final class PeopleTests: XCTestCase {
         await store.recluster(using: AverageLinkageClusterer())
         XCTAssertEqual(people(faces).first { $0.id == person.id }?.faces.count, 3)
         XCTAssertEqual(album.orderedLinks.compactMap { $0.photo?.assetIdentifier }, ["a-2", "a-3", "a-4"])
-        let (found, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
+        let (found, _, _) = await AutoClassifyModel.compute(container: albums, people: faces, dismissed: [], dismissedPersonPhotos: [:],
                                                          rejections: rejections, thresholds: .init())
         XCTAssertTrue(found.isEmpty)
 

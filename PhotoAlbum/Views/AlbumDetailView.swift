@@ -38,6 +38,9 @@ struct AlbumDetailView: View {
     @ObservedObject private var lock = SecretLock.shared
     @State private var paywall: ProPaywall.Reason?
     @State private var notice: String?
+    /// 얼굴로 찾은 사람과 이어진 앨범인지. 이어진 앨범만 새 사진을 자동으로 넣을 수 있다.
+    @State private var hasPerson = false
+    @State private var explainsAutoFill = false
 
     private var store: AlbumStore { AlbumStore(context: context) }
     private var settle: Animation { reduceMotion ? Motion.reduced : Motion.settle }
@@ -49,7 +52,9 @@ struct AlbumDetailView: View {
         } else if !lock.isOpen(album) {
             SecretGate(album: album)
         } else {
-            content.secretShield(album)
+            content
+                .modifier(AutoFillSetup(albumID: album.id, hasPerson: $hasPerson, explains: $explainsAutoFill))
+                .secretShield(album)
         }
     }
 
@@ -57,27 +62,7 @@ struct AlbumDetailView: View {
         let links = linkCache.links(of: album)
         let current = links.first { $0.id == currentID } ?? links.first
 
-        return VStack(spacing: 0) {
-            Text(album.summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.bottom, 8)
-                .accessibilityIdentifier("album-summary")
-            AccessBanner().padding(.bottom, 8)
-            if links.isEmpty {
-                ContentUnavailableView {
-                    Label("사진이 없어요", systemImage: "photo.on.rectangle")
-                } description: {
-                    Text("사진 보관함에서 이 앨범에 넣을 사진을 골라 주세요. 같은 사진을 다른 앨범에도 넣을 수 있어요.")
-                } actions: {
-                    picker { Text("사진 추가") }.buttonStyle(.prominent)
-                }
-            } else {
-                photos(links, current: current)
-            }
-        }
+        return page(links, current: current)
         .overlay(alignment: .bottom) { undoBanner.padding(.bottom, 84) }
         // iOS 26.1 미만에서 직접 띄우는 미니 바는 이 화면의 사진 줄을 가린다(밀어 올린 화면의 안전 영역에 반영되지 않음).
         // 이미 앨범 안이라 돌아갈 곳도 겹치므로 이 화면에서는 숨긴다.
@@ -90,30 +75,7 @@ struct AlbumDetailView: View {
                 layoutButton.disabled(links.isEmpty)
                 picker { Image(systemName: "plus") }
                     .accessibilityLabel("사진 추가")
-                Menu {
-                    // 격자에서는 지금 사진이 따로 없다. 사진마다 길게 눌러 고른다.
-                    if let current, !showsGrid {
-                        Section("이 사진") { photoActions(current, in: links) }
-                    }
-                    Section("앨범") {
-                        Button("이름 변경", systemImage: "pencil") {
-                            draftTitle = album.title
-                            showRename = true
-                        }
-                        Button("표지 바꾸기…", systemImage: "photo.badge.checkmark") { choosingCover = true }
-                            .disabled(links.isEmpty)
-                        SortPicker(album: album)
-                        KindPicker(album: album)
-                        SecretLockButton(
-                            album: album, keepsOpen: true,
-                            needPro: { paywall = .secretAlbum }, notice: { notice = $0 }
-                        )
-                        Button("앨범 삭제", systemImage: "trash", role: .destructive) { confirmDelete = true }
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("더 보기")
+                moreMenu(links, current: current)
             }
         }
         .onChange(of: pickerItems) { _, items in addPicked(items) }
@@ -179,6 +141,63 @@ struct AlbumDetailView: View {
             }
         }
         #endif
+    }
+
+    /// 화면 내용. `content`의 식이 너무 길면 컴파일러가 타입을 정하지 못해 나눠 둔다.
+    private func page(_ links: [AlbumPhoto], current: AlbumPhoto?) -> some View {
+        VStack(spacing: 0) {
+            Text(album.summary)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("album-summary")
+            AccessBanner().padding(.bottom, 8)
+            AutoFillNotices(albumID: album.id)
+            if links.isEmpty {
+                ContentUnavailableView {
+                    Label("사진이 없어요", systemImage: "photo.on.rectangle")
+                } description: {
+                    Text("사진 보관함에서 이 앨범에 넣을 사진을 골라 주세요. 같은 사진을 다른 앨범에도 넣을 수 있어요.")
+                } actions: {
+                    picker { Text("사진 추가") }.buttonStyle(.prominent)
+                }
+            } else {
+                photos(links, current: current)
+            }
+        }
+    }
+
+    /// 오른쪽 위 "더 보기" 메뉴.
+    private func moreMenu(_ links: [AlbumPhoto], current: AlbumPhoto?) -> some View {
+        Menu {
+            // 격자에서는 지금 사진이 따로 없다. 사진마다 길게 눌러 고른다.
+            if let current, !showsGrid {
+                Section("이 사진") { photoActions(current, in: links) }
+            }
+            Section("앨범") {
+                Button("이름 변경", systemImage: "pencil") {
+                    draftTitle = album.title
+                    showRename = true
+                }
+                Button("표지 바꾸기…", systemImage: "photo.badge.checkmark") { choosingCover = true }
+                    .disabled(links.isEmpty)
+                SortPicker(album: album)
+                KindPicker(album: album)
+                if hasPerson {
+                    AutoFillToggle(albumID: album.id, explains: $explainsAutoFill)
+                }
+                SecretLockButton(
+                    album: album, keepsOpen: true,
+                    needPro: { paywall = .secretAlbum }, notice: { notice = $0 }
+                )
+                Button("앨범 삭제", systemImage: "trash", role: .destructive) { confirmDelete = true }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel("더 보기")
     }
 
     @ViewBuilder

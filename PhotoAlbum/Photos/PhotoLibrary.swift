@@ -48,7 +48,10 @@ enum PhotoLibrary {
     static func asset(_ identifier: String) -> PHAsset? {
         guard !identifier.isEmpty, canRead else { return nil }
         if let cached = assets.object(forKey: identifier as NSString) { return cached }
-        let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject
+        // 공유 앨범의 사진도 찾는다.
+        let options = PHFetchOptions()
+        options.includeAssetSourceTypes = [.typeUserLibrary, .typeCloudShared, .typeiTunesSynced]
+        let asset = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: options).firstObject
         if let asset { assets.setObject(asset, forKey: identifier as NSString) }
         return asset
     }

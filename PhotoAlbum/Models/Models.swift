@@ -95,7 +95,7 @@ final class Album {
     var id: UUID
     var title: String
     var createdAt: Date
-    /// 보관함 카드 더미에서의 순서. 작을수록 앞.
+    /// 보관함에서의 순서. 작을수록 앞.
     var sortIndex: Int
     /// 직접 고른 표지. 없으면 첫 사진을 쓴다.
     var coverAssetIdentifier: String?

@@ -12,29 +12,44 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// 미니 바 썸네일에서 뷰어가 커지며 열리고, 아래로 끌어 닫으면 썸네일로 돌아간다.
     @Namespace private var zoom
-    @State private var tab = AppTab.home
+    @State private var tab = AppTab.library
     @State private var resuming: ResumeTarget?
     @State private var onboarding = Onboarding.isNeeded
     @ObservedObject private var access = PhotoAccess.shared
 
     /// 미니 바가 돌아갈 자리. 앨범이 지워졌거나 사진이 빠졌으면 없다.
     private var target: ResumeTarget? {
+        if let reference = session.photosAlbum {
+            guard let id = session.assetIdentifier, let asset = PhotoLibrary.asset(id) else { return nil }
+            return ResumeTarget(
+                source: .photos(PhotosAlbum(id: reference.id, title: reference.title, kind: .user, count: 0)),
+                assetIdentifier: id, name: nil, takenAt: asset.creationDate, albumTitle: reference.title
+            )
+        }
         guard let albumID = session.albumID, let assetIdentifier = session.assetIdentifier,
               // 비밀 앨범의 사진은 미니 바에 띄우지 않는다.
               let album = albums.first(where: { $0.id == albumID }), !album.isLocked,
               let link = album.orderedLinks.first(where: { $0.photo?.assetIdentifier == assetIdentifier }),
               let photo = link.photo
         else { return nil }
-        return ResumeTarget(album: album, photo: photo, linkID: link.id)
+        return ResumeTarget(
+            source: .pholio(album, linkID: link.id), assetIdentifier: assetIdentifier,
+            name: photo.displayTitle, takenAt: photo.takenAt, albumTitle: album.title
+        )
     }
 
     var body: some View {
         tabs
             // 처음 켤 때 안내 뒤에 사진 권한을 받으면, 권한 전에 비어 있던 표지·사진을 다시 그린다.
             .id(access.status)
-            .fullScreenCover(item: $resuming) {
-                ViewerHost(album: $0.album, startID: $0.linkID)
-                    .zoomDestination(id: MiniBar.zoomID, in: zoom)
+            .fullScreenCover(item: $resuming) { target in
+                Group {
+                    switch target.source {
+                    case .pholio(let album, let linkID): ViewerHost(album: album, startID: linkID)
+                    case .photos(let album): PhotosViewerHost(album: album, currentID: target.assetIdentifier)
+                    }
+                }
+                .zoomDestination(id: MiniBar.zoomID, in: zoom)
             }
             .fullScreenCover(isPresented: $onboarding) { OnboardingView() }
             // 앱을 떠나면 열어 둔 비밀 앨범을 모두 다시 잠근다.
@@ -65,11 +80,11 @@ struct RootView: View {
     /// `legacy`: 시스템 미니 바 자리가 없는 OS(26.1 미만)에서 탭 내용 아래에 직접 붙일 미니 바.
     private func modernTabs(legacy: ResumeTarget?) -> some View {
         TabView(selection: $tab) {
-            Tab("홈", systemImage: "house.fill", value: AppTab.home) {
-                HomeView(openLibrary: openLibrary).modifier(LegacyMiniBarInset(target: legacy, zoom: zoom) { resuming = $0 })
-            }
             Tab("보관함", systemImage: "rectangle.stack.fill", value: AppTab.library) {
                 LibraryView().modifier(LegacyMiniBarInset(target: legacy, zoom: zoom) { resuming = $0 })
+            }
+            Tab("홈", systemImage: "house.fill", value: AppTab.home) {
+                HomeView(openLibrary: openLibrary).modifier(LegacyMiniBarInset(target: legacy, zoom: zoom) { resuming = $0 })
             }
             Tab("정리", systemImage: "tray.full.fill", value: AppTab.organize) {
                 OrganizeView().modifier(LegacyMiniBarInset(target: legacy, zoom: zoom) { resuming = $0 })
@@ -141,10 +156,18 @@ struct LegacyMiniBarInset: ViewModifier {
 
 /// 미니 바가 가리키는 사진.
 struct ResumeTarget: Identifiable {
-    let album: Album
-    let photo: Photo
-    let linkID: UUID
-    var id: UUID { linkID }
+    enum Source {
+        case pholio(Album, linkID: UUID)
+        case photos(PhotosAlbum)
+    }
+
+    let source: Source
+    let assetIdentifier: String
+    /// 사용자가 붙인 사진 이름.
+    let name: String?
+    let takenAt: Date?
+    let albumTitle: String
+    var id: String { "\(albumTitle)#\(assetIdentifier)" }
 }
 
 /// 보던 사진으로 돌아가는 막대. 누르면 그 사진이 뷰어로 열린다.
@@ -156,14 +179,14 @@ struct MiniBar: View {
     let action: () -> Void
 
     private var title: String {
-        target.photo.displayTitle
-            ?? target.photo.takenAt?.formatted(date: .long, time: .omitted)
+        target.name
+            ?? target.takenAt?.formatted(date: .long, time: .omitted)
             ?? "날짜 정보 없음"
     }
 
     @ViewBuilder
     private var thumbnail: some View {
-        let image = AssetImage(id: target.photo.assetIdentifier, pixels: 120)
+        let image = AssetImage(id: target.assetIdentifier, pixels: 120)
             .frame(width: 30, height: 30)
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         if let zoom {
@@ -181,7 +204,7 @@ struct MiniBar: View {
                     Text(title)
                         .font(.footnote.weight(.semibold))
                         .lineLimit(1)
-                    Text(target.album.title)
+                    Text(target.albumTitle)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -198,7 +221,7 @@ struct MiniBar: View {
         .buttonStyle(PressableStyle(scale: 0.98))
         .foregroundStyle(.primary)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("보던 사진으로 돌아가기, \(title), \(target.album.title)"))
+        .accessibilityLabel(Text("보던 사진으로 돌아가기, \(title), \(target.albumTitle)"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("mini-bar")
     }

@@ -13,14 +13,22 @@ final class PhotoAlbumUITests: XCTestCase {
         app.resetAuthorizationStatus(for: .photos)
         app.launch()
         allowFullPhotoAccess()
-        // 앱은 홈에서 시작한다. 대부분의 테스트는 보관함에서 출발한다.
+        // 대부분의 테스트는 보관함에서 출발한다.
         let library = app.tabBars.firstMatch.buttons["보관함"]
         XCTAssertTrue(library.waitForExistence(timeout: 15))
         library.tap()
         // 켜진 직후의 탭이 가끔 먹히지 않는다. 보관함이 안 뜨면 한 번 더 누른다.
         if !app.navigationBars["보관함"].waitForExistence(timeout: 5) { library.tap() }
         XCTAssertTrue(app.navigationBars["보관함"].waitForExistence(timeout: 15))
-        XCTAssertTrue(frontCard.waitForExistence(timeout: 15), "예시 앨범이 보여야 한다")
+        showPholioAlbums()
+        XCTAssertTrue(frontCard.exists, "예시 앨범이 보여야 한다")
+    }
+
+    /// Pholio 앨범은 사진 앱 앨범 아래에 있다. 시뮬레이터 사진 앱에 앨범이 있으면 내려가야 보인다.
+    private func showPholioAlbums() {
+        let front = frontCard
+        _ = front.waitForExistence(timeout: 10)
+        for _ in 0..<5 where !(front.exists && front.isHittable) { app.swipeUp() }
     }
 
     private var frontCard: XCUIElement {
@@ -66,31 +74,6 @@ final class PhotoAlbumUITests: XCTestCase {
         sleep(3)
         XCTAssertTrue(app.navigationBars["보관함"].exists)
         XCTAssertFalse(app.navigationBars["제주 가족여행"].exists)
-    }
-
-    func testDraggingDeckDownFlipsToNextAlbumWithoutOpeningIt() {
-        let position = app.staticTexts["deck-position"]
-        XCTAssertTrue(position.label.hasPrefix("1 /"), position.label)
-
-        let start = frontCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
-        let end = frontCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
-        start.press(forDuration: 0.05, thenDragTo: end)
-
-        sleep(1)
-        XCTAssertTrue(app.navigationBars["보관함"].exists, "끌었을 때 앨범이 열리면 안 된다")
-        XCTAssertTrue(position.label.hasPrefix("2 /"), position.label)
-        shot("03-deck-flipped")
-    }
-
-    func testSmallDragSnapsBackWithoutFlipping() {
-        let position = app.staticTexts["deck-position"]
-        let start = frontCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
-        let end = frontCard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.44))
-        start.press(forDuration: 0.3, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-
-        sleep(1)
-        XCTAssertTrue(app.navigationBars["보관함"].exists)
-        XCTAssertTrue(position.label.hasPrefix("1 /"), position.label)
     }
 
     func testViewerOpensAndRemovalCanBeUndone() {
@@ -178,10 +161,9 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["제주 가족여행"].waitForExistence(timeout: 5))
     }
 
-    /// 보관함 맨 위에 인물 앨범이 먼저 보이고, 누르면 열린다. 카드 더미는 모든 앨범 그대로.
+    /// 보관함 맨 위에 인물 앨범이 먼저 보이고, 누르면 열린다. Pholio 앨범 구역에는 모든 앨범이 그대로 있다.
     func testLibraryShowsPersonAlbumsOnTop() {
-        let position = app.staticTexts["deck-position"]
-        XCTAssertTrue(position.label.hasSuffix("/ 4"), position.label)
+        XCTAssertEqual(albumCount, 4)
         let person = app.buttons.matching(identifier: "library-person").firstMatch
         XCTAssertTrue(person.waitForExistence(timeout: 5), "인물 앨범이 맨 위 줄에 보인다")
         XCTAssertTrue(person.label.hasPrefix("서윤이 성장 앨범"), person.label)
@@ -297,12 +279,13 @@ final class PhotoAlbumUITests: XCTestCase {
         XCTAssertTrue(library.waitForExistence(timeout: 15))
         library.tap()
         XCTAssertTrue(app.navigationBars["보관함"].waitForExistence(timeout: 10))
+        showPholioAlbums()
     }
 
     private var albumCount: Int {
-        let position = app.staticTexts["deck-position"]
-        guard position.waitForExistence(timeout: 5) else { return 1 }
-        return Int(position.label.split(separator: "/").last?.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
+        let count = app.staticTexts["pholio-album-count"]
+        guard count.waitForExistence(timeout: 5) else { return 0 }
+        return Int(count.label.filter(\.isNumber)) ?? 0
     }
 
     private func tapNewAlbum() {

@@ -57,6 +57,9 @@ struct PhotoAlbumApp: App {
         await PhotoAccess.shared.requestIfNeeded()
         #if DEBUG
         DemoSeed.runIfRequested(context: container.mainContext)
+        #if targetEnvironment(simulator)
+        await PhotosAlbumSeed.runIfRequested()
+        #endif
         PeopleBenchmark.runIfRequested()
         #endif
         await PhotoMetadata.refresh(context: container.mainContext)

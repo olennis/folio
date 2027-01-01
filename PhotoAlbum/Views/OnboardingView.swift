@@ -48,7 +48,7 @@ struct OnboardingView: View {
             ContentUnavailableView {
                 Label("사진 접근이 필요해요", systemImage: "photo.badge.exclamationmark")
             } description: {
-                Text("Pholio는 사진 보관함의 사진으로 사람별 앨범을 만들어요. 설정에서 사진 접근을 허용하면 바로 시작할 수 있어요. 사진은 이 iPhone 밖으로 보내지 않아요.")
+                Text("Pholio는 사진 앱의 앨범을 보여 주고, 사진으로 사람별 앨범을 만들어요. 설정에서 사진 접근을 허용하면 바로 시작할 수 있어요. 사진은 이 iPhone 밖으로 보내지 않아요.")
             }
             VStack(spacing: 10) {
                 Button { PhotoAccess.openSettings() } label: {
@@ -69,15 +69,16 @@ struct OnboardingView: View {
     private var introView: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                Image(systemName: "person.2.crop.square.stack.fill")
+                Image(systemName: "rectangle.stack.fill")
                     .font(.system(size: 56))
                     .foregroundStyle(Color.accentColor)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 32)
                     .accessibilityHidden(true)
-                Text("소중한 사람의 앨범을\n만들어 드려요")
+                Text("사진 앱의 앨범을\n더 보기 좋게")
                     .font(.largeTitle.bold())
                     .accessibilityIdentifier("onboarding-title")
+                point("square.grid.2x2", "앨범이 그대로 보여요", "사진 앱에서 만든 앨범과 폴더를 음악 앱처럼 큰 표지로 보여 줘요. 사진 앱의 앨범은 바꾸지 않아요.")
                 point("face.smiling", "얼굴로 찾아요", "사진 속 얼굴을 보고 같은 사람이 나온 사진을 모아요.")
                 point("character.cursor.ibeam", "이름을 붙이면 앨범이 돼요", "‘누구예요?’에 이름을 적으면 그 사람의 앨범이 생겨요. 한 사람의 앨범은 무료로 끝까지 만들 수 있어요.")
                 point("arrow.triangle.2.circlepath", "새 사진도 이어서 채워요", "그 사람의 새 사진이 생기면 앨범에 넣을지 물어봐요.")
